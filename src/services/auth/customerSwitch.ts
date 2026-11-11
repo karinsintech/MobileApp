@@ -46,7 +46,8 @@ function buildLocalScopedSession(
     // selected customer's display name separately.
     customerName: sessionUser.customerName,
     defaultCustomerId: selectedCustomerId,
-    eligibleForCommissionReport: sessionUser.eligibleForCommissionReport,
+    // CGA login never sets eligibility; keep strict true so Incentive stays hidden.
+    eligibleForCommissionReport: sessionUser.eligibleForCommissionReport === true,
   };
 }
 
@@ -84,7 +85,7 @@ export async function switchActiveCustomer(
     mobileVerified: data.mobileVerified,
     customerName: data.customerName,
     defaultCustomerId: data.defaultCustomerId,
-    eligibleForCommissionReport: data.eligibleForCommissionReport,
+    eligibleForCommissionReport: data.eligibleForCommissionReport === true,
   });
   SecureStorage.setSessionRestorable(true);
 

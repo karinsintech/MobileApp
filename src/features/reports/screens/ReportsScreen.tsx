@@ -4,13 +4,14 @@
  * privilege + customer eligibility for mobile roles.
  */
 
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { LiquidBackground, GlassCard, ScreenHeader } from '../../../components';
 import { Colors, FontSize, Spacing } from '../../../theme';
-import { useAppSelector } from '../../../store';
+import { useAppDispatch, useAppSelector } from '../../../store';
+import { refreshCommissionEligibility } from '../../../store/slices/authSlice';
 import { PrivilegeIds } from '../../../types/accessMenus';
 import { useHasAccess } from '../../../hooks/useHasAccess';
 import type { MoreStackParamList } from '../../../navigation/types';
@@ -56,9 +57,17 @@ const BASE_REPORT_ITEMS: Array<{
 ];
 
 export default function ReportsScreen() {
+  const dispatch = useAppDispatch();
   const nav = useNavigation<NativeStackNavigationProp<MoreStackParamList>>();
   const user = useAppSelector((s) => s.auth.user);
   const hasCommissionMenu = useHasAccess(PrivilegeIds.COMMISSION_REPORT_MENU);
+
+  // Instant eligibility refresh on open — no sign-out required after gate changes.
+  useFocusEffect(
+    useCallback(() => {
+      void dispatch(refreshCommissionEligibility());
+    }, [dispatch]),
+  );
 
   const showIncentive = canShowMobileIncentiveReport({
     roleKey: user?.roleKey,

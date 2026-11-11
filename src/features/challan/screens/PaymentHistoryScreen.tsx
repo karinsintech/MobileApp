@@ -12,7 +12,7 @@
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   View, Text, FlatList, StyleSheet, TouchableOpacity, RefreshControl,
-  TextInput, Modal, Linking, Alert, ActivityIndicator,
+  TextInput, Modal, Linking, Alert, ActivityIndicator, Platform,
 } from 'react-native';
 import { challanApi } from '../../../services/api/challanApi';
 import type { ChallanPaymentRow } from '../../../services/api/challanApi';
@@ -20,7 +20,8 @@ import { useAppSelector } from '../../../store';
 import {
   LiquidBackground, GlassCard, StatusPill, SkeletonCard, EmptyState, ScreenHeader,
 } from '../../../components';
-import { Colors, FontSize, Spacing, Radius } from '../../../theme';
+import { SearchIcon } from '../../../components/icons';
+import { Colors, FontFamily, FontSize, Spacing, Radius } from '../../../theme';
 import { formatINR, fmtDateTime } from '../../../utils/format';
 import {
   requiresAdminContextPicker, resolveActiveCustomerId, isCustomerGroupAdmin,
@@ -274,21 +275,26 @@ export default function PaymentHistoryScreen() {
 
   const listHeader = (
     <View style={styles.searchBar}>
-      <Text style={styles.searchIcon}>🔍</Text>
+      {/* SVG icon — emoji glyphs next to TextInput scramble placeholder metrics on iOS Fabric. */}
+      <SearchIcon size={16} color={Colors.text.subtle} />
       <TextInput
         style={styles.searchInput}
-        placeholder="Search vehicle or challan no…"
+        // ASCII ellipsis — the unicode … glyph corrupts placeholder layout on iOS.
+        placeholder="Search vehicle or challan no..."
         placeholderTextColor={Colors.text.subtle}
         value={searchInput}
         onChangeText={(text) => setSearchInput(text.toUpperCase())}
         returnKeyType="search"
         autoCapitalize="characters"
         autoCorrect={false}
+        autoComplete="off"
+        textContentType="none"
+        clearButtonMode="never"
         onSubmitEditing={applySearchNow}
       />
       {searchInput.length > 0 ? (
         <TouchableOpacity onPress={clearSearch} hitSlop={8} accessibilityLabel="Clear search">
-          <Text style={styles.clearText}>✕</Text>
+          <Text style={styles.clearText}>X</Text>
         </TouchableOpacity>
       ) : null}
     </View>
@@ -417,18 +423,42 @@ const styles = StyleSheet.create({
     borderColor: Colors.glass.border,
     borderRadius: Radius.lg,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    // Keep vertical padding on the row; TextInput gets a fixed height on iOS
+    // so placeholder glyphs are not vertically crushed/stacked.
+    paddingVertical: Platform.OS === 'ios' ? 8 : 10,
     marginBottom: 10,
+    minHeight: Platform.OS === 'ios' ? 44 : undefined,
   },
-  searchIcon: { fontSize: 14 },
-  searchInput: { flex: 1, fontSize: FontSize.base, color: Colors.white },
+  searchInput: {
+    flex: 1,
+    fontSize: FontSize.base,
+    lineHeight: FontSize.base + 4,
+    color: Colors.white,
+    // Explicit system face — missing fontFamily on iOS Fabric garbles placeholders.
+    fontFamily: FontFamily.system,
+    paddingVertical: 0,
+    margin: 0,
+    ...(Platform.OS === 'ios'
+      ? { height: 22 }
+      : { includeFontPadding: false as const }),
+  },
   clearText: { fontSize: FontSize.base, color: Colors.text.subtle, paddingHorizontal: 4 },
   card: { padding: 13 },
   cardTop: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
-  left: { flex: 1, gap: 2, paddingRight: 8 },
-  right: { alignItems: 'flex-end', gap: 4, maxWidth: '42%' },
-  vehicleNo: { fontSize: FontSize.base, fontWeight: '700', color: Colors.white, fontFamily: 'monospace' },
-  challanNo: { fontSize: FontSize.xs, color: Colors.text.subtle, fontFamily: 'monospace' },
+  left: { flex: 1, gap: 2, paddingRight: 8, minWidth: 0 },
+  right: { alignItems: 'flex-end', gap: 4, flexShrink: 0 },
+  // Menlo on iOS — generic "monospace" is not a real face and can scramble glyphs.
+  vehicleNo: {
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Colors.white,
+    fontFamily: FontFamily.mono,
+  },
+  challanNo: {
+    fontSize: FontSize.xs,
+    color: Colors.text.subtle,
+    fontFamily: FontFamily.mono,
+  },
   customer: { fontSize: FontSize.sm, color: Colors.text.secondary },
   amount: { fontSize: FontSize.lg, fontWeight: '700', color: Colors.white },
   cardBottom: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

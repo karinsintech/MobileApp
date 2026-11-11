@@ -74,7 +74,7 @@ function buildSessionUser(data: {
   mobileVerified: boolean;
   customerName: string;
   defaultCustomerId: number | null;
-  eligibleForCommissionReport: boolean;
+  eligibleForCommissionReport?: boolean;
 }): SessionUser {
   return {
     userId: data.userId,
@@ -83,8 +83,23 @@ function buildSessionUser(data: {
     mobileVerified: data.mobileVerified,
     customerName: data.customerName,
     defaultCustomerId: data.defaultCustomerId,
-    eligibleForCommissionReport: data.eligibleForCommissionReport,
+    // Strict true only — same as web AuthContext Boolean()/?? false gate.
+    eligibleForCommissionReport: data.eligibleForCommissionReport === true,
   };
+}
+
+/** Re-apply strict eligibility without waiting for a full sign-in. */
+function normalizeSessionUser(user: SessionUser): SessionUser {
+  return {
+    ...user,
+    eligibleForCommissionReport: user.eligibleForCommissionReport === true,
+  };
+}
+
+function persistNormalizedSessionUser(user: SessionUser): SessionUser {
+  const next = normalizeSessionUser(user);
+  SecureStorage.setSessionUser(next);
+  return next;
 }
 
 async function persistSession(
@@ -265,7 +280,8 @@ export const signInWithBiometric = createAsyncThunk<
       warmClientGeoCoords();
     });
 
-    return { user, showPostLoginSplash: false };
+    // Same instant eligibility coerce as cold restore — no password re-entry needed.
+    return { user: persistNormalizedSessionUser(user), showPostLoginSplash: false };
   } catch (error: unknown) {
     SecureStorage.setBiometricSessionLocked(true);
     SecureStorage.clearMemoryAccessToken();
@@ -341,9 +357,48 @@ export const restoreSession = createAsyncThunk<
     });
     // Do not enroll/rewrite the unlock gate on cold restore — that was prompting
     // fingerprint on every open. Gate setup stays on sign-in / SessionPrivacyGate.
-    return { user };
+    // Instant eligibility coerce — no re-login required after the gate tightened.
+    return { user: persistNormalizedSessionUser(user) };
   },
 );
+
+/**
+ * Refresh Incentive eligibility from the server when possible; always re-normalize
+ * the local session so menu gates update without signing out.
+ */
+export const refreshCommissionEligibility = createAsyncThunk<
+  SessionUser | null,
+  void,
+  { state: { auth: AuthState } }
+>('auth/refreshCommissionEligibility', async (_, { getState }) => {
+  const current = getState().auth.user;
+  if (!current) return null;
+
+  try {
+    // Same session rebuild as web refresh — returns fresh eligibleForCommissionReport.
+    const { data } = await authApi.refreshToken();
+    if (data?.userId != null) {
+      const merged = persistNormalizedSessionUser({
+        ...current,
+        userId: data.userId,
+        roleId: data.roleId,
+        roleKey: data.roleKey,
+        mobileVerified: data.mobileVerified,
+        customerName: data.customerName,
+        defaultCustomerId: data.defaultCustomerId,
+        eligibleForCommissionReport: data.eligibleForCommissionReport === true,
+      });
+      if (data.accessToken) {
+        await SecureStorage.setAccessToken(data.accessToken);
+      }
+      return merged;
+    }
+  } catch {
+    // Cookie refresh is flaky on RN — fall through to local normalize.
+  }
+
+  return persistNormalizedSessionUser(current);
+});
 
 // Rehydrate the last customer scope for multi-customer roles on cold start.
 export const restoreDashboardContext = createAsyncThunk(
@@ -492,6 +547,11 @@ const authSlice = createSlice({
     clearError(state) {
       state.error = null;
     },
+    /** Instant local eligibility update (Reports focus / cold restore). */
+    setEligibleForCommissionReport(state, action: PayloadAction<boolean>) {
+      if (!state.user) return;
+      state.user.eligibleForCommissionReport = action.payload === true;
+    },
     setDashboardContext(state, action: PayloadAction<DashboardContext | null>) {
       const next = action.payload;
       const current = state.dashboardContext;
@@ -518,7 +578,7 @@ const authSlice = createSlice({
           mobileVerified: session.mobileVerified,
           customerName: session.customerName,
           defaultCustomerId: session.defaultCustomerId,
-          eligibleForCommissionReport: session.eligibleForCommissionReport,
+          eligibleForCommissionReport: session.eligibleForCommissionReport === true,
         };
       }
       state.dashboardContext = {
@@ -659,7 +719,7 @@ const authSlice = createSlice({
             mobileVerified: session.mobileVerified,
             customerName: session.customerName,
             defaultCustomerId: session.defaultCustomerId,
-            eligibleForCommissionReport: session.eligibleForCommissionReport,
+            eligibleForCommissionReport: session.eligibleForCommissionReport === true,
           };
         }
         state.dashboardContext = {
@@ -667,6 +727,10 @@ const authSlice = createSlice({
           scopeType: 'CUSTOMER',
           label: session.customerName,
         };
+      })
+      .addCase(refreshCommissionEligibility.fulfilled, (state, action) => {
+        if (!action.payload) return;
+        state.user = action.payload;
       });
   },
 });
@@ -677,6 +741,7 @@ export const {
   dismissPostLoginSplash,
   clearError,
   setAuthenticated,
+  setEligibleForCommissionReport,
   setDashboardContext,
   applyRefreshedSession,
 } = authSlice.actions;

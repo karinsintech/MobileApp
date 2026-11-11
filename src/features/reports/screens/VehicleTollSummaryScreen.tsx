@@ -8,7 +8,7 @@ import {
 } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import { reportApi, type VehicleTollSummaryRow } from '../../../services/api/reportApi';
-import { apiClient } from '../../../services/api/client';
+import { apiClient, getApiErrorMessage } from '../../../services/api/client';
 import { useAppSelector } from '../../../store';
 import {
   LiquidBackground, GlassCard, SkeletonCard, EmptyState, ScreenHeader,
@@ -68,10 +68,12 @@ export default function VehicleTollSummaryScreen() {
   const [cards, setCards] = useState<ReturnType<typeof buildVehicleSummaryCards>>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefresh] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [exporting, setExporting] = useState<'excel' | 'pdf' | null>(null);
   const fetchSeqRef = useRef(0);
+  const filterSourcesLoadedRef = useRef(false);
 
   const showCustomerColumns = requiresAdminContextPicker(user?.roleKey);
   const showSummaryCards = user?.roleKey === 'ADMIN';
@@ -100,16 +102,19 @@ export default function VehicleTollSummaryScreen() {
     setAppliedFilters(next);
   }, [initialDateRange]);
 
+  // Defer filter dropdown fetches until Filters opens — vehicle-list payloads
+  // are large and used to starve the summary request on iOS HTTP connections.
   useEffect(() => {
+    if (!showFilters || filterSourcesLoadedRef.current) return;
+    filterSourcesLoadedRef.current = true;
+
     (async () => {
       try {
         const { data } = await reportApi.getCustomerVehicleList();
         setCustomers(data ?? []);
       } catch { /* optional filter source */ }
     })();
-  }, []);
 
-  useEffect(() => {
     if (!canShowAgentFilter(user?.roleKey)) return;
     (async () => {
       try {
@@ -118,11 +123,12 @@ export default function VehicleTollSummaryScreen() {
         setAgents(agentRows.map((item: any) => ({ id: item.id, agentName: item.agentName })));
       } catch { /* optional filter source */ }
     })();
-  }, [user?.roleKey]);
+  }, [showFilters, user?.roleKey]);
 
   const fetchData = useCallback(async (filters: TollReportFilters, isRefresh = false) => {
     const seq = ++fetchSeqRef.current;
     isRefresh ? setRefresh(true) : setLoading(true);
+    setError(null);
     try {
       const { data } = await reportApi.getVehicleTollSummary(
         buildTollReportQueryParams(filters, 1, PAGE_SIZE),
@@ -131,11 +137,12 @@ export default function VehicleTollSummaryScreen() {
       setRows(data.results ?? []);
       setTotal(data.total ?? 0);
       setCards(buildVehicleSummaryCards(data.cards));
-    } catch {
+    } catch (err) {
       if (seq !== fetchSeqRef.current) return;
       setRows([]);
       setTotal(0);
       setCards(buildVehicleSummaryCards());
+      setError(getApiErrorMessage(err, 'Could not load vehicle toll summary. Please try again.'));
     } finally {
       if (seq === fetchSeqRef.current) {
         setLoading(false);
@@ -309,7 +316,11 @@ export default function VehicleTollSummaryScreen() {
               <RefreshControl refreshing={refreshing} onRefresh={() => fetchData(appliedFilters, true)} tintColor={Colors.blue} />
             }
             ListEmptyComponent={
-              <EmptyState title="No records found" icon="📊" subtitle="No vehicle toll summary matches your filters." />
+              <EmptyState
+                title={error ? 'Couldn’t load report' : 'No records found'}
+                icon="📊"
+                subtitle={error ?? 'No vehicle toll summary matches your filters.'}
+              />
             }
             showsVerticalScrollIndicator={false}
           />

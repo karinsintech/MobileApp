@@ -9,7 +9,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, Animated, Easing, StyleSheet, Pressable, ScrollView,
-  AccessibilityInfo, InteractionManager, Platform, LayoutAnimation, UIManager,
+  AccessibilityInfo, Platform, LayoutAnimation, UIManager,
   type StyleProp, type TextStyle, type ViewStyle,
 } from 'react-native';
 
@@ -31,6 +31,7 @@ import {
   readFyPeriodAmount,
   resolveFySavingsDisplayTotal,
 } from '../dashboard/utils/dashboardSummaryUtils';
+import { sanitizeDashboardSnapshot } from '../dashboard/utils/sanitizeDashboardSnapshot';
 import {
   buildFySavingsFromSummary,
   hasIncentiveProgramFromSummary,
@@ -53,6 +54,12 @@ import { FontFamily } from '../../theme';
 
 const CONTEXT_CACHE_KEY = 'dashboard_context';
 const CUSTOMERS_CACHE_KEY = 'associated_customers';
+// Same key shape as DashboardScreen — splash can paint last session's full snapshot.
+const DASHBOARD_CACHE_PREFIX = 'dashboard_snapshot';
+const buildDashboardCacheKey = (
+  userId: number | undefined,
+  customerId: number | undefined,
+): string => `${DASHBOARD_CACHE_PREFIX}:${userId ?? 'anon'}:${customerId ?? 'self'}`;
 
 interface CustomersCacheEntry {
   list: { customerId: number; customerName: string; mobileNumber?: number | string }[];
@@ -79,23 +86,25 @@ const AMOUNT_FONT = IS_IOS ? undefined : MONO;
 /**
  * Narrative clock — each step starts after the previous has largely landed
  * so the eye reads a clear top→bottom cascade (not overlapping swaps).
+ * Timed so all log rows + tally can land before auto-advance.
  */
 const T = {
   greeting: 100,
-  subtitle: 700,
-  guardian: 1300,
-  logStart: 2000,
-  logStep: 650,
+  subtitle: 600,
+  guardian: 1200,
+  logStart: 1850,
+  logStep: 560,
   tally: 0, // computed from log count
   payoff: 0,
   brand: 0,
-  liveSync: 500,
-  hardExit: 24000,
+  liveSync: 400,
+  // From summaryReady — long enough for full cascade + dwell, not mid-story cut.
+  hardExit: 18000,
 } as const;
 
 const REVEAL_EASE = Easing.bezier(0.22, 1, 0.36, 1);
-const REVEAL_MS = 520;
-const AFTER_BEAT_MS = 650; // gap after a major section before the next mounts
+const REVEAL_MS = 500;
+const AFTER_BEAT_MS = 560; // gap after a major section before the next mounts
 
 interface Props {
   onDone: () => void;
@@ -477,21 +486,39 @@ export function PostLoginSplashScreen({ onDone, customerName }: Props) {
   useEffect(() => {
     let alive = true;
     setSummaryReady(false);
+
+    const canScopeByCustomerId = requiresAdminContextPicker(user?.roleKey);
+    const cacheKey = buildDashboardCacheKey(user?.userId, activeCustomerId);
+
+    // Paint last full snapshot immediately so the cascade never starts on empty zeros
+    // while the network round-trip is still in flight (same key as DashboardScreen).
+    const cached = Cache.getJSON<DashboardSummary>(cacheKey);
+    if (cached) {
+      setSummary(normalizeDashboardSummary(sanitizeDashboardSnapshot(cached)));
+      setSummaryReady(true);
+    }
+
     (async () => {
       try {
-        const canScopeByCustomerId = requiresAdminContextPicker(user?.roleKey);
         const { data } = await dashboardApi.getSummary({
           ...(canScopeByCustomerId && activeCustomerId ? { customerId: activeCustomerId } : {}),
         });
-        if (alive) setSummary(normalizeDashboardSummary(data));
+        if (!alive) return;
+        const normalized = normalizeDashboardSummary(data);
+        setSummary(normalized);
+        // Warm dashboard cache so the handoff does not flash empty KPI cards.
+        Cache.setJSON(cacheKey, sanitizeDashboardSnapshot(normalized));
       } catch {
-        /* keep zeros — never show fabricated figures */
+        /* keep cache / zeros — never show fabricated figures */
       } finally {
+        // Only mark ready after the API settles when there was no cache — avoids
+        // starting the story on an incomplete empty summary.
         if (alive) setSummaryReady(true);
       }
     })();
+
     return () => { alive = false; };
-  }, [user?.roleKey, activeCustomerId]);
+  }, [user?.roleKey, user?.userId, activeCustomerId]);
 
   useEffect(() => {
     if (!isCustomerGroupAdmin(user?.roleKey)) return;
@@ -568,7 +595,8 @@ export function PostLoginSplashScreen({ onDone, customerName }: Props) {
   const tallyDelay = lastLogAt + AFTER_BEAT_MS;
   const payoffDelay = tallyDelay + AFTER_BEAT_MS + 200;
   const brandDelay = payoffDelay + AFTER_BEAT_MS + 200;
-  const autoAdvanceDelay = brandDelay + 2400;
+  // Dwell after brand so tally/logs are readable before dashboard mounts.
+  const autoAdvanceDelay = brandDelay + 2000;
 
   const isGroupAdmin = isCustomerGroupAdmin(user?.roleKey);
   const fleetLabel =
@@ -586,9 +614,8 @@ export function PostLoginSplashScreen({ onDone, customerName }: Props) {
     doneRef.current = true;
     if (autoRef.current) { clearTimeout(autoRef.current); autoRef.current = null; }
     if (hardExitRef.current) { clearTimeout(hardExitRef.current); hardExitRef.current = null; }
-    InteractionManager.runAfterInteractions(() => {
-      setTimeout(() => onDoneRef.current(), IS_IOS ? 48 : 0);
-    });
+    // Direct handoff — opacity fades blank text on iOS Fabric and made the cut worse.
+    onDoneRef.current();
   }, []);
 
   useEffect(() => {
@@ -611,10 +638,13 @@ export function PostLoginSplashScreen({ onDone, customerName }: Props) {
     };
   }, [reduceMotion, summaryReady, autoAdvanceDelay, finish]);
 
+  // Hard exit only after the story has data — otherwise a slow API + early
+  // timer cut the splash before logs/tally ever mounted.
   useEffect(() => {
+    if (!summaryReady) return;
     hardExitRef.current = setTimeout(finish, T.hardExit);
     return () => { if (hardExitRef.current) clearTimeout(hardExitRef.current); };
-  }, [finish]);
+  }, [finish, summaryReady]);
 
   // One soft dawn fade only — ring/breathe loops competed with reveals for GPU
   // and made mid-narrative transitions hitch on mid-range devices.

@@ -51,12 +51,14 @@ export interface CustomerTollSummaryRow {
   claimAmount?: number;
 }
 
+/** Wallet Balance Summary — same fields as web CustomerTxnReportContainer balSumColumn. */
 export interface CustomerBalanceSummary {
+  dateRange?: string;
   accountOpeningBalance?: number;
   accountTotalCredit?: number;
   accountTotalClaim?: number;
-  miscellaneousDebit?: number;
-  accountTotalDebit?: number;
+  securityDepositOrFastagCharges?: number;
+  tollExpenses?: number;
   accountClosingBalance?: number;
   /** Corp P2C not yet paired as NETC — same field as web customer txn summary. */
   inTransitAmount?: number;
@@ -138,6 +140,14 @@ function buildReportParams(params: Record<string, string | number>): Record<stri
 }
 
 /**
+ * FASTag report list GETs are heavier than dashboard KPIs — the default 20s
+ * client timeout often aborts mid-query on iOS cellular / large fleets, which
+ * surfaces as endless skeletons then an empty list.
+ */
+const REPORT_LIST_TIMEOUT_MS = 60_000;
+const REPORT_LIST_CONFIG = { timeout: REPORT_LIST_TIMEOUT_MS };
+
+/**
  * Binary export GETs — match toll/vehicle exports.
  * Puppeteer PDF (receipt) and large Excel files need a long timeout; the
  * default 20s client timeout otherwise fails every time Chromium cold-starts.
@@ -166,31 +176,43 @@ export const reportApi = {
       yapEntityId: string;
       firstName: string;
       vehicles: Array<{ vehicleNo: string }>;
-    }>>('/transaction/vehicle/customer-vehicle-list'),
+    }>>('/transaction/vehicle/customer-vehicle-list', REPORT_LIST_CONFIG),
 
   /** Customer picker source — web CustomerTxnReportHeader. */
   getCustomerList: () =>
-    apiClient.get<ReportCustomerOption[]>('/transaction/customer/customer-list'),
+    apiClient.get<ReportCustomerOption[]>(
+      '/transaction/customer/customer-list',
+      REPORT_LIST_CONFIG,
+    ),
 
   /** Vehicle Toll Transactions Summary — web /transaction/vehicle-transaction-report. */
   getVehicleTollSummary: (params: TollReportQueryParams) =>
     apiClient.get<VehicleTollSummaryResponse>(
       '/transaction/vehicle/vehicle-transaction-data',
-      { params: buildReportParams(params as Record<string, string | number>) },
+      {
+        params: buildReportParams(params as Record<string, string | number>),
+        ...REPORT_LIST_CONFIG,
+      },
     ),
 
   /** Customer Toll Transactions Summary — web /transaction/customer-transaction-report. */
   getCustomerTollSummary: (params: TollReportQueryParams) =>
     apiClient.get<CustomerTollSummaryResponse>(
       '/transaction/customer/customer-txn-data',
-      { params: buildReportParams(params as Record<string, string | number>) },
+      {
+        params: buildReportParams(params as Record<string, string | number>),
+        ...REPORT_LIST_CONFIG,
+      },
     ),
 
   /** Incentive Report — web /transaction/incentive-report (CommissionReport). */
   getIncentiveReport: (params: IncentiveReportQueryParams) =>
     apiClient.get<IncentiveReportResponse>(
       '/transaction/commission',
-      { params: buildReportParams(params as Record<string, string | number>) },
+      {
+        params: buildReportParams(params as Record<string, string | number>),
+        ...REPORT_LIST_CONFIG,
+      },
     ),
 
   exportVehicleTollSummaryExcel: (params: Record<string, string | number>) =>

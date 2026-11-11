@@ -60,15 +60,16 @@ function resolveFyIncentivePaidFromSummary(
   };
 }
 
-/** True when the customer is on the incentive program or has non-zero FY incentive payouts. */
+/**
+ * True when dashboard savings should show the incentive program.
+ * Matches web FleetDashboard: API `hasIncentiveReport === true` only
+ * (callers must also require COMMISSION_REPORT menu privilege).
+ */
 export function hasIncentiveProgramFromSummary(
   savings?: SavingsInfo | null,
 ): boolean {
   if (!savings) return false;
-  if (savings.hasIncentiveReport === true) return true;
-
-  const incentive = resolveFyIncentivePaidFromSummary(savings);
-  return incentive.thisYear > 0 || incentive.lastYear > 0;
+  return savings.hasIncentiveReport === true;
 }
 
 function buildFySavingsYear(

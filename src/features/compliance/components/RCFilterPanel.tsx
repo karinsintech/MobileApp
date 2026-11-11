@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import dayjs from 'dayjs';
 import { Colors, FontSize, Spacing, Radius } from '../../../theme';
+import { IosDatePickerSheet } from '../../../components';
 import { requiresAdminContextPicker, type RoleKey } from '../../../types/auth';
 import {
   EMPTY_RC_FILTERS,
@@ -163,33 +164,22 @@ export default function RCFilterPanel({
       );
     }
 
+    if (!DatePickerComponent) {
+      ensureDatePicker();
+    }
+
     return (
-      <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-        <TouchableOpacity style={styles.modalBackdrop} activeOpacity={1} onPress={onClose}>
-          <View style={styles.dateSheet}>
-            <Text style={styles.modalTitle}>{field === 'fromDate' ? 'From Date' : 'To Date'}</Text>
-            {DatePickerComponent ? (
-              <DatePickerComponent
-                value={currentValue}
-                mode="date"
-                display="spinner"
-                themeVariant="dark"
-                onChange={(_event: any, date?: Date) => {
-                  if (date) {
-                    onChange({ ...draft, [field]: dayjs(date).format('YYYY-MM-DD') });
-                    setDateError(false);
-                  }
-                }}
-              />
-            ) : (
-              <Text style={styles.dateLoading}>Loading calendar…</Text>
-            )}
-            <TouchableOpacity style={styles.searchBtn} onPress={onClose} activeOpacity={0.85}>
-              <Text style={styles.searchText}>Done</Text>
-            </TouchableOpacity>
-          </View>
-        </TouchableOpacity>
-      </Modal>
+      <IosDatePickerSheet
+        visible
+        title={field === 'fromDate' ? 'From Date' : 'To Date'}
+        value={currentValue}
+        DatePickerComponent={DatePickerComponent}
+        onChange={(date) => {
+          onChange({ ...draft, [field]: dayjs(date).format('YYYY-MM-DD') });
+          setDateError(false);
+        }}
+        onClose={onClose}
+      />
     );
   };
 

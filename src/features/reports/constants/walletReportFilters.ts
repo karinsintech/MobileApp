@@ -15,29 +15,35 @@ export const MAX_WALLET_REPORT_RANGE_DAYS = 365;
 export type WalletReportDateRange = 'today' | 'yesterday' | 'last7' | 'thisMonth' | 'lastMonth';
 
 export interface WalletReportFilters {
-  customerName: string;
+  /** Web Form.Item `customerId` — yapEntityId, not firstName. */
+  customerId: string;
   agentId: string;
   dateRange: WalletReportDateRange | '';
   fromDate: string;
   toDate: string;
   txnType: string;
   walletType: string;
+  /** Web Form.Item `txnRefNo` — partial match on ledger ref. */
+  txnRefNo: string;
 }
 
 export const EMPTY_WALLET_REPORT_FILTERS: WalletReportFilters = {
-  customerName: '',
+  customerId: '',
   agentId: '',
   dateRange: '',
   fromDate: '',
   toDate: '',
   txnType: '',
   walletType: '',
+  txnRefNo: '',
 };
 
-/** Same default period as toll summaries — avoids a blank first paint on iOS. */
+/**
+ * Initial load sends no date/customer filters — same as web.
+ * Backend applies staff/customer default windows; operators filter via the panel.
+ */
 export const DEFAULT_WALLET_REPORT_FILTERS: WalletReportFilters = {
   ...EMPTY_WALLET_REPORT_FILTERS,
-  dateRange: 'thisMonth',
 };
 
 export const WALLET_REPORT_DATE_RANGES = [
@@ -73,33 +79,37 @@ export const WALLET_TXN_TYPE_OPTIONS = [
   { label: 'ACCOUNT CLOSURE', value: 'NETC_CLOSURE_PULLBACK' },
 ] as const;
 
-export const WALLET_PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
-
 export function hasActiveWalletReportFilters(filters: WalletReportFilters): boolean {
   return Boolean(
-    filters.customerName.trim()
+    filters.customerId.trim()
     || filters.agentId
     || filters.dateRange
     || filters.fromDate
     || filters.toDate
     || filters.txnType
-    || filters.walletType,
+    || filters.walletType
+    || filters.txnRefNo.trim(),
   );
 }
 
+/**
+ * Build GET query for /transaction/wallet/wallet-transaction-data.
+ * Same param names as web WalletTransactionReportHeader (customerId, not customerName).
+ */
 export function buildWalletReportQueryParams(
   filters: WalletReportFilters,
   pageNo: number,
   pageSize: number,
 ): Record<string, string | number> {
   const params: Record<string, string | number> = { pageNo, pageSize };
-  if (filters.customerName.trim()) params.customerName = filters.customerName.trim();
+  if (filters.customerId.trim()) params.customerId = filters.customerId.trim();
   if (filters.agentId) params.agentId = filters.agentId;
   if (filters.dateRange) params.dateRange = filters.dateRange;
   if (filters.fromDate) params.fromDate = filters.fromDate;
   if (filters.toDate) params.toDate = filters.toDate;
   if (filters.txnType) params.txnType = filters.txnType;
   if (filters.walletType) params.walletType = filters.walletType;
+  if (filters.txnRefNo.trim()) params.txnRefNo = filters.txnRefNo.trim();
   return params;
 }
 

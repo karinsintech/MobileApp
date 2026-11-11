@@ -90,7 +90,8 @@ function normalizeSavingsInfo(savings?: SavingsInfo | null): SavingsInfo {
     },
     // Prefer explicit total; otherwise reconstruct so splash/dashboard never see a blank FY.
     fyTotalSavings: explicitTotal > 0 ? explicitTotal : thisRecovered + thisIncentive,
-    hasIncentiveReport: legacy.hasIncentiveReport === true || thisIncentive > 0 || lastIncentive > 0,
+    // Keep API flag pure — web FleetDashboard gates on hasIncentiveReport === true only.
+    hasIncentiveReport: legacy.hasIncentiveReport === true,
   };
 }
 

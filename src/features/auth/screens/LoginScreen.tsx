@@ -10,6 +10,7 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   KeyboardAvoidingView, Platform, ActivityIndicator, Alert,
+  ScrollView,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppDispatch, useAppSelector } from '../../../store';
@@ -229,138 +230,155 @@ export default function LoginScreen({ navigation }: Props) {
     <LiquidBackground>
       {/* Host gives the PIN overlay a real box to absolute-fill above the login UI. */}
       <View style={styles.screenHost} collapsable={false}>
+        {/*
+          iOS: padding + ScrollView keeps the form above the keyboard without
+          crushing the centered layout (flex center alone mis-aligns fields).
+        */}
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.kav}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? Math.max(insets.top, 8) : 0}
           // Block login inputs while PIN is open so they cannot steal the IME.
           pointerEvents={pinModalVisible ? 'none' : 'auto'}
         >
-          <View style={[styles.container, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }]}>
-
-            <View style={styles.logoBlock}>
-              <View style={styles.brandRow}>
-                <Text style={styles.brandKarins}>Karins</Text>
-                <Text style={styles.brandFleet}>fleet</Text>
-              </View>
-              <Text style={styles.brandTag}>FLEET INTELLIGENCE PLATFORM</Text>
-            </View>
-
-            <GlassCard style={styles.formCard}>
-              <Text style={styles.heading}>Sign In</Text>
-              <Text style={styles.subheading}>Access your fleet command center</Text>
-
-              <View style={styles.inputWrapper}>
-                <View style={styles.flagRow}>
-                  <Text style={styles.flag}>🇮🇳</Text>
-                  <Text style={styles.dialCode}>+91</Text>
+          <ScrollView
+            style={styles.kav}
+            contentContainerStyle={[
+              styles.scrollContent,
+              {
+                paddingTop: insets.top + 24,
+                paddingBottom: Math.max(insets.bottom, 16) + 24,
+              },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="interactive"
+            showsVerticalScrollIndicator={false}
+            bounces={false}
+            contentInsetAdjustmentBehavior="never"
+          >
+              <View style={styles.logoBlock}>
+                <View style={styles.brandRow}>
+                  <Text style={styles.brandKarins}>Karins</Text>
+                  <Text style={styles.brandFleet}>fleet</Text>
                 </View>
-                <TextInput
-                  ref={mobileRef}
-                  style={styles.input}
-                  placeholder="Mobile number"
-                  placeholderTextColor={Colors.text.subtle}
-                  keyboardType="phone-pad"
-                  returnKeyType="next"
-                  maxLength={10}
-                  value={mobileNo}
-                  blurOnSubmit={false}
-                  onChangeText={(t) => {
-                    const digits = t.replace(/\D/g, '').slice(0, 10);
-                    setMobileNo(digits);
-                    dispatch(clearError());
-                    if (digits.length === 10) {
+                <Text style={styles.brandTag}>FLEET INTELLIGENCE PLATFORM</Text>
+              </View>
+
+              <GlassCard style={styles.formCard}>
+                <Text style={styles.heading}>Sign In</Text>
+                <Text style={styles.subheading}>Access your fleet command center</Text>
+
+                <View style={styles.inputWrapper}>
+                  <View style={styles.flagRow}>
+                    <Text style={styles.flag}>🇮🇳</Text>
+                    <Text style={styles.dialCode}>+91</Text>
+                  </View>
+                  <TextInput
+                    ref={mobileRef}
+                    style={styles.input}
+                    placeholder="Mobile number"
+                    placeholderTextColor={Colors.text.subtle}
+                    keyboardType="phone-pad"
+                    maxLength={10}
+                    value={mobileNo}
+                    blurOnSubmit={false}
+                    onChangeText={(t) => {
+                      const digits = t.replace(/\D/g, '').slice(0, 10);
+                      setMobileNo(digits);
+                      dispatch(clearError());
+                      if (digits.length === 10) {
+                        passwordRef.current?.focus();
+                      }
+                    }}
+                    onSubmitEditing={() => {
                       passwordRef.current?.focus();
-                    }
-                  }}
-                  onSubmitEditing={() => {
-                    passwordRef.current?.focus();
-                  }}
-                />
-              </View>
-
-              <View style={[styles.inputWrapper, styles.inputFocused]}>
-                <Text style={styles.inputIcon}>🔒</Text>
-                <TextInput
-                  ref={passwordRef}
-                  style={[styles.input, { flex: 1 }]}
-                  placeholder="Password"
-                  placeholderTextColor={Colors.text.subtle}
-                  secureTextEntry={!showPass}
-                  returnKeyType="done"
-                  onSubmitEditing={handleSignIn}
-                  value={password}
-                  onChangeText={(t) => { setPassword(t); dispatch(clearError()); }}
-                  importantForAutofill="no"
-                  textContentType="none"
-                />
-                <TouchableOpacity onPress={() => setShowPass((v) => !v)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                  <Text style={styles.eyeIcon}>{showPass ? '🙈' : '👁'}</Text>
-                </TouchableOpacity>
-              </View>
-
-              {error ? (
-                <View style={styles.errorBox}>
-                  <Text style={styles.errorText}>{error}</Text>
+                    }}
+                  />
                 </View>
-              ) : null}
 
-              <TouchableOpacity style={styles.forgotBtn} onPress={() => navigation.navigate('ForgotPassword')}>
-                <Text style={styles.forgotText}>Forgot password?</Text>
-              </TouchableOpacity>
+                <View style={[styles.inputWrapper, styles.inputFocused]}>
+                  <Text style={styles.inputIcon}>🔒</Text>
+                  <TextInput
+                    ref={passwordRef}
+                    style={[styles.input, { flex: 1 }]}
+                    placeholder="Password"
+                    placeholderTextColor={Colors.text.subtle}
+                    secureTextEntry={!showPass}
+                    returnKeyType="done"
+                    onSubmitEditing={handleSignIn}
+                    value={password}
+                    onChangeText={(t) => { setPassword(t); dispatch(clearError()); }}
+                    importantForAutofill="no"
+                    textContentType="none"
+                  />
+                  <TouchableOpacity onPress={() => setShowPass((v) => !v)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                    <Text style={styles.eyeIcon}>{showPass ? '🙈' : '👁'}</Text>
+                  </TouchableOpacity>
+                </View>
 
-              <TouchableOpacity
-                style={[styles.ctaBtn, isLoading && styles.ctaBtnDisabled]}
-                onPress={() => { void handleSignIn(); }}
-                disabled={isLoading || pinModalVisible}
-                activeOpacity={0.85}
-              >
-                {isLoading && !pinModalVisible
-                  ? <ActivityIndicator color={Colors.navy} />
-                  : <Text style={styles.ctaText}>SignIn →</Text>}
-              </TouchableOpacity>
+                {error ? (
+                  <View style={styles.errorBox}>
+                    <Text style={styles.errorText}>{error}</Text>
+                  </View>
+                ) : null}
 
-              <View style={styles.orRow}>
-                <View style={styles.orLine} />
-                <Text style={styles.orText}>or</Text>
-                <View style={styles.orLine} />
-              </View>
+                <TouchableOpacity style={styles.forgotBtn} onPress={() => navigation.navigate('ForgotPassword')}>
+                  <Text style={styles.forgotText}>Forgot password?</Text>
+                </TouchableOpacity>
 
-              <TouchableOpacity
-                style={[styles.altBtn, isLoading && styles.ctaBtnDisabled]}
-                onPress={handleOpenPinLogin}
-                disabled={isLoading || pinModalVisible}
-                activeOpacity={0.85}
-                accessibilityLabel="Sign in with PIN"
-              >
-                <Text style={styles.altIcon}>🔢</Text>
-                <Text style={styles.altText}>Sign in with PIN</Text>
-              </TouchableOpacity>
-
-              {showBiometricButton ? (
                 <TouchableOpacity
-                  style={[styles.altBtn, styles.altBtnSpaced, styles.biometricBtn, isLoading && styles.ctaBtnDisabled]}
-                  onPress={() => { void handleBiometricSignIn(); }}
+                  style={[styles.ctaBtn, isLoading && styles.ctaBtnDisabled]}
+                  onPress={() => { void handleSignIn(); }}
                   disabled={isLoading || pinModalVisible}
                   activeOpacity={0.85}
-                  accessibilityLabel={`Sign in with ${biometricLabel}`}
                 >
-                  <Text style={styles.altIcon}>
-                    {biometricLabel === 'Face Lock' ? '😊' : '👆'}
-                  </Text>
-                  <Text style={styles.altText}>Sign in with {biometricLabel}</Text>
+                  {isLoading && !pinModalVisible
+                    ? <ActivityIndicator color={Colors.navy} />
+                    : <Text style={styles.ctaText}>SignIn →</Text>}
                 </TouchableOpacity>
-              ) : null}
-            </GlassCard>
 
-            <TouchableOpacity
-              style={styles.demoLink}
-              onPress={() => navigation.navigate('RequestDemo')}
-            >
-              <Text style={styles.demoLinkText}>
-                Not a customer yet? <Text style={styles.demoLinkAccent}>Request a demo</Text>
-              </Text>
-            </TouchableOpacity>
-          </View>
+                <View style={styles.orRow}>
+                  <View style={styles.orLine} />
+                  <Text style={styles.orText}>or</Text>
+                  <View style={styles.orLine} />
+                </View>
+
+                <TouchableOpacity
+                  style={[styles.altBtn, isLoading && styles.ctaBtnDisabled]}
+                  onPress={handleOpenPinLogin}
+                  disabled={isLoading || pinModalVisible}
+                  activeOpacity={0.85}
+                  accessibilityLabel="Sign in with PIN"
+                >
+                  <Text style={styles.altIcon}>🔢</Text>
+                  <Text style={styles.altText}>Sign in with PIN</Text>
+                </TouchableOpacity>
+
+                {showBiometricButton ? (
+                  <TouchableOpacity
+                    style={[styles.altBtn, styles.altBtnSpaced, styles.biometricBtn, isLoading && styles.ctaBtnDisabled]}
+                    onPress={() => { void handleBiometricSignIn(); }}
+                    disabled={isLoading || pinModalVisible}
+                    activeOpacity={0.85}
+                    accessibilityLabel={`Sign in with ${biometricLabel}`}
+                  >
+                    <Text style={styles.altIcon}>
+                      {biometricLabel === 'Face Lock' ? '😊' : '👆'}
+                    </Text>
+                    <Text style={styles.altText}>Sign in with {biometricLabel}</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </GlassCard>
+
+              <TouchableOpacity
+                style={styles.demoLink}
+                onPress={() => navigation.navigate('RequestDemo')}
+              >
+                <Text style={styles.demoLinkText}>
+                  Not a customer yet? <Text style={styles.demoLinkAccent}>Request a demo</Text>
+                </Text>
+              </TouchableOpacity>
+          </ScrollView>
         </KeyboardAvoidingView>
 
         {/* Absolute overlay (not RN Modal) — on top + transparent bg + working keyboard. */}
@@ -382,7 +400,12 @@ export default function LoginScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   screenHost:   { flex: 1 },
   kav:          { flex: 1 },
-  container:    { flex: 1, paddingHorizontal: Spacing[5], justifyContent: 'center' },
+  // flexGrow + center: tall phones stay centered; keyboard opens → content scrolls up.
+  scrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing[5],
+  },
   logoBlock:    { alignItems: 'center', marginBottom: Spacing[8] },
   brandRow: { flexDirection: 'row', alignItems: 'flex-end', marginBottom: 6 },
   brandKarins: { fontFamily: FontFamily.logo, fontSize: 40, color: Colors.white, letterSpacing: -0.3, lineHeight: 42 },
@@ -410,13 +433,29 @@ const styles = StyleSheet.create({
   inputWrapper: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
     backgroundColor: Colors.glass.bg, borderWidth: 1.5, borderColor: Colors.glass.border,
-    borderRadius: Radius.lg, paddingHorizontal: 14, paddingVertical: 13, marginBottom: 12,
+    borderRadius: Radius.lg, paddingHorizontal: 14,
+    // Keep row padding; TextInput uses a fixed iOS height so placeholders are not crushed.
+    paddingVertical: Platform.OS === 'ios' ? 12 : 13,
+    marginBottom: 12,
+    minHeight: Platform.OS === 'ios' ? 50 : undefined,
   },
   inputFocused: { borderColor: 'rgba(0,113,197,0.55)', shadowColor: 'rgba(0,113,197,0.2)', shadowOffset: { width: 0, height: 0 }, shadowRadius: 8, shadowOpacity: 1 },
   flagRow:      { flexDirection: 'row', alignItems: 'center', gap: 5, borderRightWidth: 1, borderRightColor: Colors.glass.border, paddingRight: 10 },
   flag:         { fontSize: 18 },
   dialCode:     { fontSize: FontSize.base, color: Colors.text.secondary, fontWeight: '500' },
-  input:        { fontSize: FontSize.base, color: Colors.white, flex: 1 },
+  // iOS Fabric: missing fontFamily / vertical metrics garble placeholders next to emoji.
+  input: {
+    flex: 1,
+    fontSize: FontSize.base,
+    lineHeight: FontSize.base + 4,
+    color: Colors.white,
+    fontFamily: FontFamily.system,
+    paddingVertical: 0,
+    margin: 0,
+    ...(Platform.OS === 'ios'
+      ? { height: 22 }
+      : { includeFontPadding: false as const }),
+  },
   inputIcon:    { fontSize: 15, marginRight: 2 },
   eyeIcon:      { fontSize: 16 },
   errorBox:     { backgroundColor: Colors.dangerBg, borderRadius: Radius.md, padding: 10, marginBottom: 10 },

@@ -81,25 +81,28 @@ export function RootNavigator() {
   const navKey = isAuthenticated ? 'app-main' : 'auth';
 
   return (
-    <NavigationContainer
-      key={navKey}
-      ref={navigationRef}
-      // Root container hosts AuthStack | MainTabs; deep links target Main tabs only.
-      linking={sessionReady ? (linking as never) : undefined}
-      onReady={() => {
-        // Cold-start tray tap may have queued before the navigator mounted.
-        if (sessionReady) flushPendingNotificationNavigation();
-      }}
-    >
-      {!isAuthenticated ? <AuthStack /> : <MainTabs />}
-      {/* Web-parity: summary toast + detail popup for admin broadcasts. */}
-      {sessionReady ? (
-        <>
-          <BroadcastArrivalToast />
-          <BroadcastNotificationPopupHost />
-        </>
-      ) : null}
-    </NavigationContainer>
+    // Navy shell matches splash/dashboard so the handoff never flashes white.
+    <View style={styles.shell}>
+      <NavigationContainer
+        key={navKey}
+        ref={navigationRef}
+        // Root container hosts AuthStack | MainTabs; deep links target Main tabs only.
+        linking={sessionReady ? (linking as never) : undefined}
+        onReady={() => {
+          // Cold-start tray tap may have queued before the navigator mounted.
+          if (sessionReady) flushPendingNotificationNavigation();
+        }}
+      >
+        {!isAuthenticated ? <AuthStack /> : <MainTabs />}
+        {/* Web-parity: summary toast + detail popup for admin broadcasts. */}
+        {sessionReady ? (
+          <>
+            <BroadcastArrivalToast />
+            <BroadcastNotificationPopupHost />
+          </>
+        ) : null}
+      </NavigationContainer>
+    </View>
   );
 }
 
@@ -112,6 +115,10 @@ function LoadingScreen() {
 }
 
 const styles = StyleSheet.create({
+  shell: {
+    flex: 1,
+    backgroundColor: '#000B1F',
+  },
   container: {
     flex: 1,
     alignItems: 'center',

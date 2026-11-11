@@ -23,6 +23,14 @@ export const EMPTY_INCENTIVE_FILTERS: IncentiveReportFilters = {
   receiptNo: '',
 };
 
+/**
+ * Initial / Reset filters — same as web CommissionReport (empty monthRange + year).
+ * Backend applies no quarter/year filter until the user searches.
+ */
+export function getDefaultIncentiveFilters(): IncentiveReportFilters {
+  return { ...EMPTY_INCENTIVE_FILTERS };
+}
+
 export const INCENTIVE_MONTH_RANGE_OPTIONS = [
   { label: 'JANUARY - MARCH', value: '01-03' },
   { label: 'APRIL - JUNE', value: '04-06' },
@@ -30,11 +38,13 @@ export const INCENTIVE_MONTH_RANGE_OPTIONS = [
   { label: 'OCTOBER - DECEMBER', value: '10-12' },
 ] as const;
 
-/** Full status list — web CommissionReportHeader (5 = TDS PAID, 6 = SETTLED). */
+/**
+ * Status filter list — web CommissionReportHeader (INVOICE omitted from filter;
+ * status 3 can still appear on rows). 5 = TDS PAID, 6 = SETTLED.
+ */
 export const INCENTIVE_STATUS_OPTIONS = [
   { label: 'OPEN', value: '1' },
   { label: 'APPROVED', value: '2' },
-  { label: 'INVOICE', value: '3' },
   { label: 'PAID', value: '4' },
   { label: 'TDS PAID', value: '5' },
   { label: 'SETTLED', value: '6' },
@@ -113,13 +123,11 @@ export function canDownloadIncentiveReceipt(record: {
 
 /**
  * Whether Incentive Report should appear for a mobile session.
- * Mirrors web SideNav showCommissionReport, adapted for customer-facing roles:
- * - CUSTOMER needs eligibleForCommissionReport (commission rate + rows)
- * - CGA: privilege alone (auth never sets the eligibility flag for them;
- *   list/export are scoped to the switched default Fastag customer)
- * - VGA: hidden — commission APIs are customer-scoped and throw on vehicleGroup
- *   scope (applyScope requires vehicleWhere). Web also never surfaces this for
- *   VGA because eligibleForCommissionReport stays false.
+ * Mirrors web SideNav showCommissionReport:
+ * - ADMIN / EMPLOYEE: commission menu privilege alone
+ * - All other roles (CUSTOMER, CGA, VGA, …): privilege AND
+ *   eligibleForCommissionReport (backend: commission rate + active rows)
+ * VGA stays hidden in practice because auth never sets the eligibility flag.
  */
 export function canShowMobileIncentiveReport(options: {
   roleKey?: RoleKey;
@@ -127,15 +135,15 @@ export function canShowMobileIncentiveReport(options: {
   hasCommissionMenuAccess: boolean;
 }): boolean {
   const { roleKey, eligibleForCommissionReport, hasCommissionMenuAccess } = options;
+  // Privilege off → hide (role-access toggle).
   if (!hasCommissionMenuAccess) return false;
 
-  if (roleKey === 'CUSTOMER') {
-    return Boolean(eligibleForCommissionReport);
-  }
-
-  if (roleKey === 'CUSTOMER_GROUP_ADMIN') {
+  // Same staff bypass as web SideNav — privilege is enough for internal roles.
+  if (roleKey === 'ADMIN' || roleKey === 'EMPLOYEE') {
     return true;
   }
 
-  return false;
+  // CUSTOMER / CGA / VGA / AGENT: hide when login did not mark incentive eligibility
+  // (backend: commission rate > 0 AND at least one active commission row).
+  return eligibleForCommissionReport === true;
 }

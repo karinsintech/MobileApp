@@ -8,9 +8,11 @@ import {
   View, Text, FlatList, StyleSheet, RefreshControl, TouchableOpacity,
   ActivityIndicator, Linking, Alert,
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { reportApi, type IncentiveReportRow } from '../../../services/api/reportApi';
 import { getApiErrorMessage } from '../../../services/api/client';
-import { useAppSelector } from '../../../store';
+import { useAppDispatch, useAppSelector } from '../../../store';
+import { refreshCommissionEligibility } from '../../../store/slices/authSlice';
 import {
   LiquidBackground, GlassCard, SkeletonCard, EmptyState, ScreenHeader, StatusPill,
 } from '../../../components';
@@ -27,7 +29,7 @@ import {
 } from '../components/ReportExportMenu';
 import { runReportExport, stripReportPagination } from '../utils/reportExportUtils';
 import {
-  EMPTY_INCENTIVE_FILTERS,
+  getDefaultIncentiveFilters,
   buildIncentiveQueryParams,
   canDownloadIncentiveReceipt,
   canShowMobileIncentiveReport,
@@ -62,18 +64,20 @@ function canViewInvoiceForStatus(status?: string): boolean {
 }
 
 export default function IncentiveReportScreen() {
+  const dispatch = useAppDispatch();
   const { user } = useAppSelector((s) => s.auth);
   const hasCommissionMenu = useHasAccess(PrivilegeIds.COMMISSION_REPORT_MENU);
   const hasViewInvoice = useHasAccess(PrivilegeIds.COMMISSION_REPORT_VIEW_INVOICE);
 
-  const [draftFilters, setDraftFilters] = useState<IncentiveReportFilters>(EMPTY_INCENTIVE_FILTERS);
-  const [appliedFilters, setAppliedFilters] = useState<IncentiveReportFilters>(EMPTY_INCENTIVE_FILTERS);
+  const [draftFilters, setDraftFilters] = useState<IncentiveReportFilters>(getDefaultIncentiveFilters);
+  const [appliedFilters, setAppliedFilters] = useState<IncentiveReportFilters>(getDefaultIncentiveFilters);
   const [rows, setRows] = useState<IncentiveReportRow[]>([]);
   const [total, setTotal] = useState(0);
   const [pageNo, setPageNo] = useState(1);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefresh] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [exporting, setExporting] = useState<'excel' | 'pdf' | null>(null);
@@ -101,6 +105,7 @@ export default function IncentiveReportScreen() {
     if (mode === 'refresh') setRefresh(true);
     else if (mode === 'append') setLoadingMore(true);
     else setLoading(true);
+    if (mode !== 'append') setError(null);
 
     try {
       const { data } = await reportApi.getIncentiveReport(
@@ -110,10 +115,11 @@ export default function IncentiveReportScreen() {
       setRows((prev) => (mode === 'append' ? [...prev, ...nextRows] : nextRows));
       setTotal(data.count ?? 0);
       setPageNo(page);
-    } catch {
+    } catch (err) {
       if (mode !== 'append') {
         setRows([]);
         setTotal(0);
+        setError(getApiErrorMessage(err, 'Could not load incentive report. Please try again.'));
       }
     } finally {
       setLoading(false);
@@ -130,14 +136,23 @@ export default function IncentiveReportScreen() {
     fetchData(appliedFilters, 1, 'replace');
   }, [allowed, appliedFilters, fetchData]);
 
+  // Instant eligibility gate on open — no sign-out required.
+  useFocusEffect(
+    useCallback(() => {
+      void dispatch(refreshCommissionEligibility());
+    }, [dispatch]),
+  );
+
   const handleSearch = () => {
     setAppliedFilters({ ...draftFilters });
     setShowFilters(false);
   };
 
+  // Same as web CommissionReportHeader reset — clear all query filters.
   const handleReset = () => {
-    setDraftFilters(EMPTY_INCENTIVE_FILTERS);
-    setAppliedFilters(EMPTY_INCENTIVE_FILTERS);
+    const defaults = getDefaultIncentiveFilters();
+    setDraftFilters(defaults);
+    setAppliedFilters(defaults);
   };
 
   const exportParams = useMemo(
@@ -362,9 +377,9 @@ export default function IncentiveReportScreen() {
           }
           ListEmptyComponent={
             <EmptyState
-              title="No incentive records"
+              title={error ? 'Couldn’t load report' : 'No incentive records'}
               icon="💰"
-              subtitle="No incentive report matches your filters."
+              subtitle={error ?? 'No incentive report matches your filters.'}
             />
           }
           showsVerticalScrollIndicator={false}

@@ -17,6 +17,8 @@ export interface WalletParams {
   dateRange?: 'today' | 'yesterday' | 'last7' | 'thisMonth' | 'lastMonth';
   txnType?: string;
   walletType?: string | number;
+  /** Partial match on wallet_history.txn_ref_no — web WalletTransactionReportHeader. */
+  txnRefNo?: string;
   pageNo?: number;
   pageSize?: number;
 }
@@ -123,13 +125,15 @@ export const walletApi = {
   getTransactions: (params: WalletParams) =>
     apiClient.get<WalletTransactionResponse>(
       '/transaction/wallet/wallet-transaction-data',
-      { params },
+      // Match FASTag report list timeout — 20s aborts large ledger windows on iOS.
+      { params, timeout: 60_000 },
     ),
 
   /** Customer picker for wallet transaction report — web WalletTransactionReportHeader. */
   getCustomerList: () =>
     apiClient.get<Array<{ yapEntityId: string; firstName: string }>>(
       '/transaction/wallet/customer-list',
+      { timeout: 60_000 },
     ),
 
   getRecharges: (params: RechargeQueryParams) =>

@@ -61,12 +61,17 @@ import NotificationsScreen from '../features/notifications/screens/Notifications
 // Wraps a tab's stack so a render crash (e.g. a screen choking on an unexpected
 // payload after switching customer) is contained to that tab with a retry,
 // instead of white-screening the whole app. Keyed on the active customer so
-// changing context automatically clears a stale error and re-mounts the stack.
+// changing context automatically clears a stale error and re-mounts the stack —
+// otherwise freezeOnBlur tabs keep the previous customer's list until a filter.
 function TabBoundary({ children }: { children: React.ReactNode }) {
   const customerId = useAppSelector(
     (s) => s.auth.dashboardContext?.customerId ?? s.auth.user?.defaultCustomerId ?? 'none',
   );
-  return <ErrorBoundary resetKey={customerId}>{children}</ErrorBoundary>;
+  return (
+    <ErrorBoundary resetKey={customerId}>
+      <React.Fragment key={String(customerId)}>{children}</React.Fragment>
+    </ErrorBoundary>
+  );
 }
 
 // ── Stack navigators per tab ──────────────────────────────────────────────

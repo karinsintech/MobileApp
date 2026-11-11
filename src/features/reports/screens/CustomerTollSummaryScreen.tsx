@@ -8,7 +8,7 @@ import {
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { reportApi, type CustomerBalanceSummary, type CustomerTollSummaryRow } from '../../../services/api/reportApi';
-import { apiClient } from '../../../services/api/client';
+import { apiClient, getApiErrorMessage } from '../../../services/api/client';
 import { useAppSelector } from '../../../store';
 import {
   LiquidBackground, GlassCard, SkeletonCard, EmptyState, ScreenHeader,
@@ -37,19 +37,23 @@ import {
 const PAGE_SIZE = 25;
 
 function BalanceSummaryCard({ summary }: { summary: CustomerBalanceSummary }) {
+  // Column set mirrors web CustomerTxnReportContainer balSumColumn.
   const rows: Array<[string, number | undefined]> = [
     ['Opening Balance', summary.accountOpeningBalance],
     ['Credit Amount', summary.accountTotalCredit],
     ['Claim Amount', summary.accountTotalClaim],
-    ['Miscellaneous Debit', summary.miscellaneousDebit],
-    ['Total Expenses', summary.accountTotalDebit],
+    ['Security Deposit / Fastag Charges', summary.securityDepositOrFastagCharges],
+    ['Toll Expenses', summary.tollExpenses],
     ['Closing Balance', summary.accountClosingBalance],
-    ['In Transit (Corp to Fastag)', summary.inTransitAmount],
+    ['In Transit(Corp to Fastag)', summary.inTransitAmount],
   ];
 
   return (
     <GlassCard style={styles.balanceCard}>
-      <Text style={styles.balanceTitle}>Balance Summary</Text>
+      <Text style={styles.balanceTitle}>Wallet Balance Summary</Text>
+      {summary.dateRange ? (
+        <Text style={styles.balanceDateRange}>{summary.dateRange}</Text>
+      ) : null}
       {rows.map(([label, value]) => (
         <View key={label} style={styles.balanceRow}>
           <Text style={styles.balanceLabel}>{label}</Text>
@@ -73,10 +77,12 @@ export default function CustomerTollSummaryScreen() {
   const [cards, setCards] = useState<ReturnType<typeof buildCustomerSummaryCards>>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefresh] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [exporting, setExporting] = useState<'excel' | 'pdf' | null>(null);
   const fetchSeqRef = useRef(0);
+  const filterSourcesLoadedRef = useRef(false);
 
   const showCustomerColumns = requiresAdminContextPicker(user?.roleKey);
   const showSummaryCards = user?.roleKey === 'ADMIN' || user?.roleKey === 'AGENT';
@@ -86,16 +92,18 @@ export default function CustomerTollSummaryScreen() {
     [appliedFilters],
   );
 
+  // Load filter pickers only when Filters opens so summary data is not blocked.
   useEffect(() => {
+    if (!showFilters || filterSourcesLoadedRef.current) return;
+    filterSourcesLoadedRef.current = true;
+
     (async () => {
       try {
         const { data } = await reportApi.getCustomerList();
         setCustomers(data ?? []);
       } catch { /* optional filter source */ }
     })();
-  }, []);
 
-  useEffect(() => {
     if (!canShowAgentFilter(user?.roleKey)) return;
     (async () => {
       try {
@@ -104,26 +112,29 @@ export default function CustomerTollSummaryScreen() {
         setAgents(agentRows.map((item: any) => ({ id: item.id, agentName: item.agentName })));
       } catch { /* optional filter source */ }
     })();
-  }, [user?.roleKey]);
+  }, [showFilters, user?.roleKey]);
 
   const fetchData = useCallback(async (filters: TollReportFilters, isRefresh = false) => {
     const seq = ++fetchSeqRef.current;
     isRefresh ? setRefresh(true) : setLoading(true);
+    setError(null);
     try {
       const { data } = await reportApi.getCustomerTollSummary(
         buildTollReportQueryParams(filters, 1, PAGE_SIZE),
       );
       if (seq !== fetchSeqRef.current) return;
-      setRows(data.result ?? []);
-      setTotal(data.count ?? 0);
+      // Backend builds differ: some return `result`, others `results`.
+      setRows(data.result ?? data.results ?? []);
+      setTotal(data.count ?? data.total ?? 0);
       setBalanceSummary(data.balanceSummary ?? null);
       setCards(buildCustomerSummaryCards(data.cards));
-    } catch {
+    } catch (err) {
       if (seq !== fetchSeqRef.current) return;
       setRows([]);
       setTotal(0);
       setBalanceSummary(null);
       setCards(buildCustomerSummaryCards());
+      setError(getApiErrorMessage(err, 'Could not load customer toll summary. Please try again.'));
     } finally {
       if (seq === fetchSeqRef.current) {
         setLoading(false);
@@ -261,35 +272,49 @@ export default function CustomerTollSummaryScreen() {
         />
       ) : null}
 
-      {balanceSummary ? (
-        <View style={{ paddingHorizontal: Spacing[4], paddingBottom: Spacing[2] }}>
-          <BalanceSummaryCard summary={balanceSummary} />
-        </View>
-      ) : null}
-
+      {/* FlatList stays mounted so pull-to-refresh always works (including empty / first load). */}
       <View style={styles.listWrap}>
-        {loading && rows.length === 0 ? (
-          <View style={styles.skeletonWrap}>
-            {[1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}
-          </View>
-        ) : (
-          <FlatList
-            style={styles.flex}
-            data={rows}
-            keyExtractor={(row, index) => `${row.customerId ?? 'row'}-${row.month ?? index}`}
-            renderItem={renderItem}
-            contentContainerStyle={[styles.list, rows.length === 0 && styles.listEmpty]}
-            removeClippedSubviews={false}
-            initialNumToRender={Platform.OS === 'ios' ? 12 : 10}
-            refreshControl={
-              <RefreshControl refreshing={refreshing} onRefresh={() => fetchData(appliedFilters, true)} tintColor={Colors.blue} />
-            }
-            ListEmptyComponent={
-              <EmptyState title="No records found" icon="📊" subtitle="No customer toll summary matches your filters." />
-            }
-            showsVerticalScrollIndicator={false}
-          />
-        )}
+        <FlatList
+          style={styles.flex}
+          data={loading && !refreshing && rows.length === 0 ? [] : rows}
+          keyExtractor={(row, index) => `${row.customerId ?? 'row'}-${row.month ?? index}`}
+          renderItem={renderItem}
+          contentContainerStyle={[styles.list, rows.length === 0 && styles.listEmpty]}
+          removeClippedSubviews={false}
+          initialNumToRender={Platform.OS === 'ios' ? 12 : 10}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => fetchData(appliedFilters, true)}
+              tintColor={Colors.blue}
+            />
+          }
+          ListHeaderComponent={
+            <>
+              {/* Web shows Wallet Balance Summary only when customer columns are hidden. */}
+              {!showCustomerColumns && balanceSummary ? (
+                <View style={styles.balanceWrap}>
+                  <BalanceSummaryCard summary={balanceSummary} />
+                </View>
+              ) : null}
+              {loading && !refreshing && rows.length === 0 ? (
+                <View style={styles.skeletonWrap}>
+                  {[1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}
+                </View>
+              ) : null}
+            </>
+          }
+          ListEmptyComponent={
+            loading && !refreshing ? null : (
+              <EmptyState
+                title={error ? 'Couldn’t load report' : 'No records found'}
+                icon="📊"
+                subtitle={error ?? 'No customer toll summary matches your filters.'}
+              />
+            )
+          }
+          showsVerticalScrollIndicator={false}
+        />
       </View>
     </LiquidBackground>
   );
@@ -298,7 +323,8 @@ export default function CustomerTollSummaryScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   listWrap: { flex: 1, minHeight: 0 },
-  skeletonWrap: { flex: 1, padding: Spacing[4], gap: 8 },
+  balanceWrap: { paddingBottom: Spacing[2] },
+  skeletonWrap: { gap: 8, paddingTop: Spacing[1] },
   listEmpty: { flexGrow: 1 },
   list: { paddingHorizontal: Spacing[4], paddingTop: Spacing[2], gap: 8, paddingBottom: 32 },
   card: { padding: 13, gap: 8 },
@@ -311,7 +337,8 @@ const styles = StyleSheet.create({
   metricLabel: { fontSize: FontSize.xs, color: Colors.text.label, fontWeight: '600' },
   metricValue: { fontSize: FontSize.sm, color: Colors.white, fontWeight: '700' },
   balanceCard: { padding: Spacing[3], gap: 8 },
-  balanceTitle: { fontSize: FontSize.sm, fontWeight: '700', color: Colors.white, marginBottom: 4 },
+  balanceTitle: { fontSize: FontSize.sm, fontWeight: '700', color: Colors.white },
+  balanceDateRange: { fontSize: FontSize.xs, color: Colors.text.subtle, fontWeight: '600', marginBottom: 4 },
   balanceRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
   balanceLabel: { fontSize: FontSize.xs, color: Colors.text.label, flex: 1 },
   balanceValue: { fontSize: FontSize.sm, color: Colors.white, fontWeight: '700' },

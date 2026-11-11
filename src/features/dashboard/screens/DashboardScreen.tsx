@@ -48,6 +48,8 @@ import {
   DEFAULT_DASHBOARD_TOLL_PERIOD,
   mapTollPeriodToListRange,
 } from '../constants/dashboardDefaults';
+import { PrivilegeIds } from '../../../types/accessMenus';
+import { useHasAccess } from '../../../hooks/useHasAccess';
 import type {TollPeriod} from '../../../types/dashboard';
 import FleetHealthHeroCard from '../components/FleetHealthHeroCard';
 import CriticalActionStrip from '../components/CriticalActionStrip';
@@ -125,9 +127,11 @@ export default function DashboardScreen() {
 
   const showCustomerPicker = user ? requiresContextSelection(user.roleKey) : false;
 
+  // Same as web FleetDashboard: privilege + API hasIncentiveReport (not amount fallback).
+  const hasCommissionMenu = useHasAccess(PrivilegeIds.COMMISSION_REPORT_MENU);
   const hasIncentiveProgram = useMemo(
-    () => hasIncentiveProgramFromSummary(data?.savings),
-    [data?.savings],
+    () => hasCommissionMenu && hasIncentiveProgramFromSummary(data?.savings),
+    [hasCommissionMenu, data?.savings],
   );
 
   const fySavings = useMemo(
