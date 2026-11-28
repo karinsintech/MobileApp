@@ -13,7 +13,8 @@ export type TollReportDateRange = 'today' | 'yesterday' | 'last7' | 'thisMonth' 
 export const EARLIEST_TOLL_REPORT_FROM_DATE = '2025-04-01';
 
 export interface TollReportFilters {
-  customerName: string;
+  /** Web Form.Item `customerId` — yapEntityId, not firstName. */
+  customerId: string;
   vehicleNo: string;
   agentId: string;
   dateRange: TollReportDateRange | '';
@@ -22,12 +23,20 @@ export interface TollReportFilters {
 }
 
 export const EMPTY_TOLL_REPORT_FILTERS: TollReportFilters = {
-  customerName: '',
+  customerId: '',
   vehicleNo: '',
   agentId: '',
   dateRange: '',
   fromDate: '',
   toDate: '',
+};
+
+/**
+ * Initial load sends no date/customer filters — same as web.
+ * Backend applies its own default window; operators can filter via the panel.
+ */
+export const DEFAULT_TOLL_REPORT_FILTERS: TollReportFilters = {
+  ...EMPTY_TOLL_REPORT_FILTERS,
 };
 
 export const TOLL_REPORT_DATE_RANGES = [
@@ -40,7 +49,7 @@ export const TOLL_REPORT_DATE_RANGES = [
 
 export function hasActiveTollReportFilters(filters: TollReportFilters): boolean {
   return Boolean(
-    filters.customerName.trim()
+    filters.customerId.trim()
     || filters.vehicleNo.trim()
     || filters.agentId
     || filters.dateRange
@@ -49,13 +58,18 @@ export function hasActiveTollReportFilters(filters: TollReportFilters): boolean 
   );
 }
 
+/**
+ * Build GET query params for vehicle/customer toll summary endpoints.
+ * Mirrors web VehicleTransactionReportHeader / CustomerTxnReportHeader —
+ * customer filter is always `customerId` (yapEntityId).
+ */
 export function buildTollReportQueryParams(
   filters: TollReportFilters,
   pageNo: number,
   pageSize: number,
 ): Record<string, string | number> {
   const params: Record<string, string | number> = { pageNo, pageSize };
-  if (filters.customerName.trim()) params.customerName = filters.customerName.trim();
+  if (filters.customerId.trim()) params.customerId = filters.customerId.trim();
   if (filters.vehicleNo.trim()) params.vehicleNo = filters.vehicleNo.trim();
   if (filters.agentId) params.agentId = filters.agentId;
   if (filters.dateRange) params.dateRange = filters.dateRange;
@@ -119,6 +133,11 @@ export function validateTollReportFilters(filters: TollReportFilters): string | 
 
   if (from.isAfter(to)) {
     return 'From date cannot be after To date.';
+  }
+
+  // Web vehicle/customer headers reject ranges longer than ~1 year (leap-aware).
+  if (to.diff(from, 'year', true) > 1) {
+    return 'Selected range should not exceed 1 year.';
   }
 
   return null;

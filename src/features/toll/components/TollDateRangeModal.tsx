@@ -307,7 +307,8 @@ export default function TollDateRangeModal({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    // Same opaque navy scrim as IosDatePickerSheet — hides chips/buttons behind.
+    backgroundColor: 'rgba(0, 11, 31, 0.88)',
     justifyContent: 'flex-end',
   },
   sheet: {
@@ -365,18 +366,23 @@ const styles = StyleSheet.create({
     marginTop: Spacing[2],
     borderRadius: Radius.md,
     overflow: 'hidden',
-    backgroundColor: Colors.glass.bg,
+    backgroundColor: '#071427',
     minHeight: 48,
     justifyContent: 'center',
+    paddingBottom: Spacing[1],
   },
   pickerLoader: { paddingVertical: Spacing[3] },
   donePickerBtn: {
-    alignSelf: 'flex-end',
-    paddingHorizontal: Spacing[3],
-    paddingVertical: Spacing[2],
+    alignSelf: 'stretch',
+    marginHorizontal: Spacing[3],
+    marginBottom: Spacing[2],
+    backgroundColor: Colors.blue,
+    borderRadius: Radius.md,
+    paddingVertical: 12,
+    alignItems: 'center',
   },
   donePickerText: {
-    color: Colors.infoLight,
+    color: Colors.white,
     fontWeight: '700',
     fontSize: FontSize.base,
   },

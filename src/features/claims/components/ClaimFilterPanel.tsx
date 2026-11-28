@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import dayjs from 'dayjs';
 import { Colors, FontSize, Spacing, Radius } from '../../../theme';
+import { IosDatePickerSheet } from '../../../components';
 import { requiresAdminContextPicker, type RoleKey } from '../../../types/auth';
 import { claimsApi } from '../../../services/api/claimsApi';
 import {
@@ -219,28 +220,19 @@ export default function ClaimFilterPanel({
 
     if (!DatePickerComponent) {
       ensureDatePicker();
-      return null;
     }
 
+    // Same opaque dark spinner sheet as Toll / reports — blocks Claims chips behind it.
     return (
-      <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-        <View style={styles.iosDateWrap}>
-          <View style={styles.iosDateSheet}>
-            <DatePickerComponent
-              value={currentValue}
-              mode="date"
-              display="spinner"
-              maximumDate={new Date()}
-              onChange={(_: unknown, date?: Date) => {
-                if (date) onChange({ ...draft, [field]: dayjs(date).format('YYYY-MM-DD') });
-              }}
-            />
-            <TouchableOpacity style={styles.iosDateDone} onPress={onClose}>
-              <Text style={styles.iosDateDoneText}>Done</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+      <IosDatePickerSheet
+        visible
+        title={field === 'fromDateTime' ? 'From Date' : 'To Date'}
+        value={currentValue}
+        DatePickerComponent={DatePickerComponent}
+        maximumDate={new Date()}
+        onChange={(date) => onChange({ ...draft, [field]: dayjs(date).format('YYYY-MM-DD') })}
+        onClose={onClose}
+      />
     );
   };
 
@@ -575,8 +567,4 @@ const styles = StyleSheet.create({
   modalItem: { paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: Colors.glass.border },
   modalItemText: { fontSize: FontSize.sm, color: Colors.text.secondary },
   modalItemActive: { color: Colors.infoLight, fontWeight: '700' },
-  iosDateWrap: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' },
-  iosDateSheet: { backgroundColor: Colors.bg.d1, paddingBottom: Spacing[4] },
-  iosDateDone: { alignItems: 'center', paddingVertical: 12 },
-  iosDateDoneText: { color: Colors.blue, fontWeight: '700', fontSize: FontSize.base },
 });

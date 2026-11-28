@@ -26,10 +26,12 @@ function resolveFyClaimsRecoveredFromSummary(
 ): { thisYear: number; lastYear: number } {
   const recovered = savings?.fyClaimsRecovered;
 
+  // Do NOT use Number(object) — fyClaimsRecovered is often `{ thisYear, lastYear }`.
   if (recovered != null && typeof recovered === 'object') {
+    const row = recovered as { thisYear?: number; lastYear?: number; this_year?: number; last_year?: number };
     return {
-      thisYear: Number((recovered as { thisYear?: number }).thisYear) || 0,
-      lastYear: Number((recovered as { lastYear?: number }).lastYear) || 0,
+      thisYear: Number(row.thisYear ?? row.this_year) || Number(claims?.recoveredFY) || 0,
+      lastYear: Number(row.lastYear ?? row.last_year) || Number(claims?.recoveredLastFY) || 0,
     };
   }
 
@@ -45,9 +47,10 @@ function resolveFyIncentivePaidFromSummary(
   const incentive = savings?.fyIncentivePaid;
 
   if (incentive != null && typeof incentive === 'object') {
+    const row = incentive as { thisYear?: number; lastYear?: number; this_year?: number; last_year?: number };
     return {
-      thisYear: Number((incentive as { thisYear?: number }).thisYear) || 0,
-      lastYear: Number((incentive as { lastYear?: number }).lastYear) || 0,
+      thisYear: Number(row.thisYear ?? row.this_year) || 0,
+      lastYear: Number(row.lastYear ?? row.last_year) || 0,
     };
   }
 
@@ -57,15 +60,16 @@ function resolveFyIncentivePaidFromSummary(
   };
 }
 
-/** True when the customer is on the incentive program or has non-zero FY incentive payouts. */
+/**
+ * True when dashboard savings should show the incentive program.
+ * Matches web FleetDashboard: API `hasIncentiveReport === true` only
+ * (callers must also require COMMISSION_REPORT menu privilege).
+ */
 export function hasIncentiveProgramFromSummary(
   savings?: SavingsInfo | null,
 ): boolean {
   if (!savings) return false;
-  if (savings.hasIncentiveReport === true) return true;
-
-  const incentive = resolveFyIncentivePaidFromSummary(savings);
-  return incentive.thisYear > 0 || incentive.lastYear > 0;
+  return savings.hasIncentiveReport === true;
 }
 
 function buildFySavingsYear(

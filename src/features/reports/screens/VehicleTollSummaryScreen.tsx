@@ -2,13 +2,13 @@
  * Vehicle Toll Transactions Summary — web /transaction/vehicle-transaction-report parity.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, FlatList, StyleSheet, RefreshControl, TouchableOpacity,
+  View, Text, FlatList, StyleSheet, RefreshControl, TouchableOpacity, Platform,
 } from 'react-native';
-import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import { reportApi, type VehicleTollSummaryRow } from '../../../services/api/reportApi';
-import { apiClient } from '../../../services/api/client';
+import { apiClient, getApiErrorMessage } from '../../../services/api/client';
 import { useAppSelector } from '../../../store';
 import {
   LiquidBackground, GlassCard, SkeletonCard, EmptyState, ScreenHeader,
@@ -26,6 +26,7 @@ import {
 } from '../components/ReportExportMenu';
 import { runReportExport, stripReportPagination } from '../utils/reportExportUtils';
 import {
+  DEFAULT_TOLL_REPORT_FILTERS,
   EMPTY_TOLL_REPORT_FILTERS,
   buildTollReportQueryParams,
   formatReportMonth,
@@ -38,7 +39,7 @@ import type { MoreStackParamList } from '../../../navigation/types';
 const PAGE_SIZE = 25;
 
 function filtersFromDateRange(dateRange?: TollReportDateRange): TollReportFilters {
-  if (!dateRange) return EMPTY_TOLL_REPORT_FILTERS;
+  if (!dateRange) return DEFAULT_TOLL_REPORT_FILTERS;
   return { ...EMPTY_TOLL_REPORT_FILTERS, dateRange };
 }
 
@@ -67,9 +68,12 @@ export default function VehicleTollSummaryScreen() {
   const [cards, setCards] = useState<ReturnType<typeof buildVehicleSummaryCards>>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefresh] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [exporting, setExporting] = useState<'excel' | 'pdf' | null>(null);
+  const fetchSeqRef = useRef(0);
+  const filterSourcesLoadedRef = useRef(false);
 
   const showCustomerColumns = requiresAdminContextPicker(user?.roleKey);
   const showSummaryCards = user?.roleKey === 'ADMIN';
@@ -98,16 +102,19 @@ export default function VehicleTollSummaryScreen() {
     setAppliedFilters(next);
   }, [initialDateRange]);
 
+  // Defer filter dropdown fetches until Filters opens — vehicle-list payloads
+  // are large and used to starve the summary request on iOS HTTP connections.
   useEffect(() => {
+    if (!showFilters || filterSourcesLoadedRef.current) return;
+    filterSourcesLoadedRef.current = true;
+
     (async () => {
       try {
         const { data } = await reportApi.getCustomerVehicleList();
         setCustomers(data ?? []);
       } catch { /* optional filter source */ }
     })();
-  }, []);
 
-  useEffect(() => {
     if (!canShowAgentFilter(user?.roleKey)) return;
     (async () => {
       try {
@@ -116,28 +123,39 @@ export default function VehicleTollSummaryScreen() {
         setAgents(agentRows.map((item: any) => ({ id: item.id, agentName: item.agentName })));
       } catch { /* optional filter source */ }
     })();
-  }, [user?.roleKey]);
+  }, [showFilters, user?.roleKey]);
 
   const fetchData = useCallback(async (filters: TollReportFilters, isRefresh = false) => {
+    const seq = ++fetchSeqRef.current;
     isRefresh ? setRefresh(true) : setLoading(true);
+    setError(null);
     try {
       const { data } = await reportApi.getVehicleTollSummary(
         buildTollReportQueryParams(filters, 1, PAGE_SIZE),
       );
+      if (seq !== fetchSeqRef.current) return;
       setRows(data.results ?? []);
       setTotal(data.total ?? 0);
       setCards(buildVehicleSummaryCards(data.cards));
-    } catch {
+    } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       setRows([]);
       setTotal(0);
       setCards(buildVehicleSummaryCards());
+      setError(getApiErrorMessage(err, 'Could not load vehicle toll summary. Please try again.'));
     } finally {
-      setLoading(false);
-      setRefresh(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+        setRefresh(false);
+      }
     }
   }, []);
 
-  useEffect(() => { fetchData(appliedFilters); }, [fetchData, appliedFilters]);
+  useFocusEffect(
+    useCallback(() => {
+      fetchData(appliedFilters);
+    }, [fetchData, appliedFilters]),
+  );
 
   const handleSearch = () => {
     setAppliedFilters({ ...draftFilters });
@@ -145,8 +163,8 @@ export default function VehicleTollSummaryScreen() {
   };
 
   const handleReset = () => {
-    setDraftFilters(EMPTY_TOLL_REPORT_FILTERS);
-    setAppliedFilters(EMPTY_TOLL_REPORT_FILTERS);
+    setDraftFilters(DEFAULT_TOLL_REPORT_FILTERS);
+    setAppliedFilters(DEFAULT_TOLL_REPORT_FILTERS);
   };
 
   const handleSummaryCardPress = (dateRange: TollReportDateRange) => {
@@ -280,30 +298,43 @@ export default function VehicleTollSummaryScreen() {
         />
       ) : null}
 
-      {loading ? (
-        <View style={{ padding: Spacing[4], gap: 8 }}>
-          {[1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}
-        </View>
-      ) : (
-        <FlatList
-          data={rows}
-          keyExtractor={(row, index) => `${row.vehicleNo ?? 'row'}-${row.month ?? index}`}
-          renderItem={renderItem}
-          contentContainerStyle={styles.list}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={() => fetchData(appliedFilters, true)} tintColor={Colors.blue} />
-          }
-          ListEmptyComponent={
-            <EmptyState title="No records found" icon="📊" subtitle="No vehicle toll summary matches your filters." />
-          }
-          showsVerticalScrollIndicator={false}
-        />
-      )}
+      <View style={styles.listWrap}>
+        {loading && rows.length === 0 ? (
+          <View style={styles.skeletonWrap}>
+            {[1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}
+          </View>
+        ) : (
+          <FlatList
+            style={styles.flex}
+            data={rows}
+            keyExtractor={(row, index) => `${row.vehicleNo ?? 'row'}-${row.month ?? index}`}
+            renderItem={renderItem}
+            contentContainerStyle={[styles.list, rows.length === 0 && styles.listEmpty]}
+            removeClippedSubviews={false}
+            initialNumToRender={Platform.OS === 'ios' ? 12 : 10}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={() => fetchData(appliedFilters, true)} tintColor={Colors.blue} />
+            }
+            ListEmptyComponent={
+              <EmptyState
+                title={error ? 'Couldn’t load report' : 'No records found'}
+                icon="📊"
+                subtitle={error ?? 'No vehicle toll summary matches your filters.'}
+              />
+            }
+            showsVerticalScrollIndicator={false}
+          />
+        )}
+      </View>
     </LiquidBackground>
   );
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  listWrap: { flex: 1, minHeight: 0 },
+  skeletonWrap: { flex: 1, padding: Spacing[4], gap: 8 },
+  listEmpty: { flexGrow: 1 },
   list: { paddingHorizontal: Spacing[4], paddingTop: Spacing[2], gap: 8, paddingBottom: 32 },
   card: { padding: 13, gap: 8 },
   cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },

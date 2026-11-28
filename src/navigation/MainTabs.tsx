@@ -20,8 +20,6 @@ import ProfileScreen from '../features/profile/screens/ProfileScreen';
 import ChangePasswordScreen from '../features/profile/screens/ChangePasswordScreen';
 import SetPinScreen from '../features/profile/screens/SetPinScreen';
 import ChangePinScreen from '../features/profile/screens/ChangePinScreen';
-import SetAppLockPinScreen from '../features/profile/screens/SetAppLockPinScreen';
-import ChangeAppLockPinScreen from '../features/profile/screens/ChangeAppLockPinScreen';
 import LowBalanceThresholdScreen from '../features/profile/screens/LowBalanceThresholdScreen';
 import { ErrorBoundary } from '../components';
 
@@ -63,12 +61,17 @@ import NotificationsScreen from '../features/notifications/screens/Notifications
 // Wraps a tab's stack so a render crash (e.g. a screen choking on an unexpected
 // payload after switching customer) is contained to that tab with a retry,
 // instead of white-screening the whole app. Keyed on the active customer so
-// changing context automatically clears a stale error and re-mounts the stack.
+// changing context automatically clears a stale error and re-mounts the stack —
+// otherwise freezeOnBlur tabs keep the previous customer's list until a filter.
 function TabBoundary({ children }: { children: React.ReactNode }) {
   const customerId = useAppSelector(
     (s) => s.auth.dashboardContext?.customerId ?? s.auth.user?.defaultCustomerId ?? 'none',
   );
-  return <ErrorBoundary resetKey={customerId}>{children}</ErrorBoundary>;
+  return (
+    <ErrorBoundary resetKey={customerId}>
+      <React.Fragment key={String(customerId)}>{children}</React.Fragment>
+    </ErrorBoundary>
+  );
 }
 
 // ── Stack navigators per tab ──────────────────────────────────────────────
@@ -112,6 +115,10 @@ const GuardedTagInventoryScreen = createPrivilegeScreen(
 const GuardedReportsScreen = createPrivilegeScreen(
   ReportsScreen,
   SCREEN_PRIVILEGES.Reports,
+);
+const GuardedIncentiveReportScreen = createPrivilegeScreen(
+  IncentiveReportScreen,
+  SCREEN_PRIVILEGES.IncentiveReport,
 );
 const GuardedProductsScreen = createPrivilegeScreen(
   ProductsHomeScreen,
@@ -194,7 +201,8 @@ function VehiclesNavigator() {
 function MoreNavigator() {
   return (
     <TabBoundary>
-      <MoreStack.Navigator screenOptions={stackOpts}>
+      {/* key remounts after App Lock Password routes were removed (avoids stale Fast Refresh). */}
+      <MoreStack.Navigator key="more-v-app-lock-pin" screenOptions={stackOpts}>
         <MoreStack.Screen name="MoreMenu"      component={MoreMenuScreen} />
         <MoreStack.Screen name="ChallanList"   component={GuardedChallanListScreen} />
         <MoreStack.Screen name="ChallanDetail" component={ChallanDetailScreen} />
@@ -208,13 +216,11 @@ function MoreNavigator() {
         <MoreStack.Screen name="ChangePassword" component={ChangePasswordScreen} />
         <MoreStack.Screen name="SetPin" component={SetPinScreen} />
         <MoreStack.Screen name="ChangePin" component={ChangePinScreen} />
-        <MoreStack.Screen name="SetAppLockPin" component={SetAppLockPinScreen} />
-        <MoreStack.Screen name="ChangeAppLockPin" component={ChangeAppLockPinScreen} />
         <MoreStack.Screen name="LowBalanceThreshold" component={LowBalanceThresholdScreen} />
         <MoreStack.Screen name="Reports"       component={GuardedReportsScreen} />
         <MoreStack.Screen name="VehicleTollSummary" component={VehicleTollSummaryScreen} />
         <MoreStack.Screen name="CustomerTollSummary" component={CustomerTollSummaryScreen} />
-        <MoreStack.Screen name="IncentiveReport" component={IncentiveReportScreen} />
+        <MoreStack.Screen name="IncentiveReport" component={GuardedIncentiveReportScreen} />
         <MoreStack.Screen name="WalletTransactionReport" component={WalletTransactionReportScreen} />
         <MoreStack.Screen name="Products"      component={GuardedProductsScreen} />
         <MoreStack.Screen name="FAQ"           component={FAQScreen} />

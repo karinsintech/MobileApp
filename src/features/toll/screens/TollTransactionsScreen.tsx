@@ -10,7 +10,7 @@ import { getApiErrorMessage } from '../../../services/api/client';
 import { useAppSelector } from '../../../store';
 import {
   LiquidBackground, GlassCard, StatusPill,
-  SkeletonCard, EmptyState, ScreenHeader,
+  SkeletonCard, EmptyState, ScreenHeader, ScrollableChipBar,
 } from '../../../components';
 import { Colors, FontSize, Spacing, Radius } from '../../../theme';
 import { formatINR, fmtDateTime } from '../../../utils/format';
@@ -66,26 +66,6 @@ function normalizeSearchTerm(raw: string, searchType: SearchType): string {
   return trimmed.toUpperCase();
 }
 
-/**
- * Partial match for type-ahead (e.g. vehicle "TN", plaza "TAL", RRN prefix).
- * Runs on already-loaded ledger rows so short terms still filter when the API
- * only supports exact vehicle/plaza/RRN equality.
- */
-function matchesSearchTerm(
-  txn: TollTransactionDetail,
-  searchType: SearchType,
-  term: string,
-): boolean {
-  if (!term) return true;
-  if (searchType === 'vehicleNo') {
-    return (txn.vehicleNo ?? '').toUpperCase().includes(term);
-  }
-  if (searchType === 'locationName') {
-    return (txn.tollPlaza ?? '').toUpperCase().includes(term);
-  }
-  return (txn.rrn ?? '').toUpperCase().includes(term);
-}
-
 function buildListParams(
   dateFilter: DateFilter,
   searchType: SearchType,
@@ -98,9 +78,10 @@ function buildListParams(
   const term = normalizeSearchTerm(search, searchType);
   const typeParam = txnType ? { txnType } : {};
   const customerParam = customerId ? { customerId } : {};
+  // Server-side Vehicle / Plaza / RRN filter — avoids paging the full ledger locally.
+  const searchParam = term ? { [searchType]: term } : {};
 
   // Web drill-down from Vehicles: vehicleNo + showAllTxn (no dateRange cap).
-  // Type-ahead Vehicle/Plaza/RRN filters are applied client-side on loaded rows.
   if (vehicleScoped && searchType === 'vehicleNo' && term) {
     return {
       showAllTxn: true,
@@ -118,6 +99,7 @@ function buildListParams(
     return {
       fromDate: dateFilter.fromDate,
       toDate: dateFilter.toDate,
+      ...searchParam,
       ...typeParam,
       ...customerParam,
       pageNo,
@@ -127,6 +109,7 @@ function buildListParams(
 
   return {
     dateRange: dateFilter.dateRange,
+    ...searchParam,
     ...typeParam,
     ...customerParam,
     pageNo,
@@ -146,12 +129,6 @@ function buildExportParams(
   const exportParams = {...base};
   delete exportParams.pageNo;
   delete exportParams.pageSize;
-
-  // Attach the active type-ahead term so Excel/PDF exports match the on-screen filter.
-  const term = normalizeSearchTerm(search, searchType);
-  if (term && !vehicleScoped) {
-    exportParams[searchType] = term;
-  }
 
   // Vehicle drill-down list omits dates (showAllTxn). Export endpoints still
   // accept the active UI range — attach it when missing so the file is scoped.
@@ -203,6 +180,8 @@ export default function TollTransactionsScreen() {
   const [showExportMenu, setShowExportMenu] = useState(false);
 
   const reqIdRef = useRef(0);
+  // Sync flag — React state alone can miss rapid FlatList onEndReached doubles.
+  const inFlightRef = useRef(false);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const customRangeLabel = useMemo(() => {
@@ -214,17 +193,20 @@ export default function TollTransactionsScreen() {
   }, [dateFilter]);
 
   const fetchData = useCallback(async (pg = 1, isRefresh = false) => {
+    // Page>1 must not stack; page 1 always wins and cancels older requests via reqId.
+    if (pg > 1 && inFlightRef.current) return;
+
     if (pg === 1) { isRefresh ? setRefreshing(true) : setLoading(true); }
     else setLoadingMore(true);
 
+    inFlightRef.current = true;
+    // Invalidate in-flight pages so a newer search/filter never appends onto stale rows.
     const reqId = ++reqIdRef.current;
 
     try {
-      // searchType is irrelevant for the period ledger API — type-ahead filters client-side.
-      // Vehicle drill-downs always query by vehicleNo (the only scoped search key).
       const listParams = buildListParams(
         dateFilter,
-        'vehicleNo',
+        searchType,
         search,
         pg,
         vehicleScoped,
@@ -263,9 +245,11 @@ export default function TollTransactionsScreen() {
         vehicleProfileId: row.vehicle?.profileId,
       }));
 
+      // Page 1 replaces the list; later pages append under the same search filters.
       if (pg === 1) setTxns(mapped);
       else setTxns((prev) => [...prev, ...mapped]);
-      setTotal(data.count ?? mapped.length);
+      // Prefer API total so the summary matches the filtered result set, not loaded rows.
+      setTotal(typeof data.count === 'number' ? data.count : mapped.length);
       setPage(pg);
     } catch (err: unknown) {
       if (reqId !== reqIdRef.current) return;
@@ -280,30 +264,14 @@ export default function TollTransactionsScreen() {
       }
     } finally {
       if (reqId === reqIdRef.current) {
+        inFlightRef.current = false;
         setLoading(false);
         setRefreshing(false);
         setLoadingMore(false);
       }
     }
-  // Omit searchType: Vehicle/Plaza/RRN chips only change client-side filtering, not list API params.
-  // Type-ahead search is filtered client-side — only vehicleScoped drill-downs re-fetch on `search`.
-  }, [dateFilter, txnType, scopedCustomerId, vehicleScoped, vehicleScoped ? search : '']);
-
-  // Debounced term applied to the loaded ledger (partial "TN" / plaza / RRN match).
-  const visibleTxns = useMemo(() => {
-    if (vehicleScoped) return txns;
-    const term = normalizeSearchTerm(search, searchType);
-    if (!term) return txns;
-    return txns.filter((txn) => matchesSearchTerm(txn, searchType, term));
-  }, [txns, search, searchType, vehicleScoped]);
-
-  const visibleTotal = useMemo(() => {
-    if (vehicleScoped) return total;
-    const term = normalizeSearchTerm(search, searchType);
-    if (!term) return total;
-    // While filtering, show how many of the loaded rows match the typed term.
-    return visibleTxns.length;
-  }, [vehicleScoped, total, search, searchType, visibleTxns.length]);
+  // search + searchType must re-fetch so Vehicle/Plaza/RRN hit the ledger API.
+  }, [dateFilter, search, searchType, txnType, scopedCustomerId, vehicleScoped]);
 
   // Re-apply drill-down filters when navigating from Vehicle 360 / Vehicle detail.
   useFocusEffect(
@@ -329,32 +297,6 @@ export default function TollTransactionsScreen() {
   );
 
   useEffect(() => { fetchData(1); }, [fetchData]);
-
-  // Empty filtered lists never fire onEndReached — page once when the active
-  // type-ahead term has zero matches so later ledger pages can still surface hits.
-  // Stop as soon as any match appears; further pages load via normal scroll.
-  useEffect(() => {
-    if (vehicleScoped) return;
-    const term = normalizeSearchTerm(search, searchType);
-    if (!term) return;
-    if (loading || loadingMore || refreshing) return;
-    if (txns.length >= total) return;
-    // Avoid fetch storms while searching — only auto-page when nothing matches yet.
-    if (visibleTxns.length > 0) return;
-    fetchData(page + 1);
-  }, [
-    vehicleScoped,
-    search,
-    searchType,
-    loading,
-    loadingMore,
-    refreshing,
-    txns.length,
-    total,
-    visibleTxns.length,
-    page,
-    fetchData,
-  ]);
 
   // Debounce Vehicle / Plaza / RRN typing — clear applies immediately, typed terms wait.
   useEffect(() => {
@@ -394,8 +336,7 @@ export default function TollTransactionsScreen() {
       clearTimeout(searchDebounceRef.current);
       searchDebounceRef.current = null;
     }
-    // Clearing search + leaving vehicle scope is local UI only; list API params
-    // are unchanged for a normal period ledger, so fetchData will not re-run.
+    // Reset term when switching Vehicle/Plaza/RRN so the next query uses one key only.
     setVehicleScoped(false);
     setSearchInput('');
     setSearch('');
@@ -543,12 +484,9 @@ export default function TollTransactionsScreen() {
       />
 
       <View style={styles.filters}>
-        <FlatList
-          horizontal
+        <ScrollableChipBar
           data={PRESET_PERIODS}
           keyExtractor={(p) => p.value}
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 8, paddingVertical: 4 }}
           renderItem={({ item }) => (
             <TouchableOpacity
               style={[
@@ -666,12 +604,12 @@ export default function TollTransactionsScreen() {
           <Text style={styles.clearBtnText}>Clear</Text>
         </TouchableOpacity>
 
-        {visibleTotal > 0 && (
+        {!loading && total > 0 && (
           <View style={styles.summaryBar}>
             <Text style={styles.summaryText}>
               {normalizeSearchTerm(search, searchType) && !vehicleScoped
-                ? `${visibleTotal.toLocaleString('en-IN')} matching`
-                : `${visibleTotal.toLocaleString('en-IN')} transactions`}
+                ? `${total.toLocaleString('en-IN')} matching`
+                : `${total.toLocaleString('en-IN')} transactions`}
             </Text>
           </View>
         )}
@@ -683,7 +621,7 @@ export default function TollTransactionsScreen() {
         </View>
       ) : (
         <FlatList
-          data={visibleTxns}
+          data={txns}
           keyExtractor={(t) => String(t.id)}
           renderItem={renderItem}
           contentContainerStyle={styles.listContent}
@@ -691,8 +629,10 @@ export default function TollTransactionsScreen() {
             <RefreshControl refreshing={refreshing} onRefresh={() => fetchData(1, true)} tintColor={Colors.blue} />
           }
           onEndReached={() => {
-            // Keep loading more period rows so a short type-ahead term can match later pages.
-            if (!loadingMore && txns.length < total) fetchData(page + 1);
+            // Paginate the same server filter set — never auto-scan unfiltered pages.
+            if (!loading && !loadingMore && !refreshing && txns.length < total) {
+              fetchData(page + 1);
+            }
           }}
           onEndReachedThreshold={0.3}
           ListEmptyComponent={
@@ -850,9 +790,9 @@ const styles = StyleSheet.create({
   chip: {
     paddingHorizontal: 14,
     paddingVertical: 7,
-    backgroundColor: Colors.glass.bg,
+    backgroundColor: Colors.glass.bgMedium,
     borderWidth: 1,
-    borderColor: Colors.glass.border,
+    borderColor: Colors.glass.borderStrong,
     borderRadius: Radius.full,
   },
   // Trailing chip in the preset row — small left gap to match the row spacing.
@@ -869,7 +809,7 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     backgroundColor: Colors.glass.bg,
     borderWidth: 1,
-    borderColor: Colors.glass.border,
+    borderColor: Colors.glass.borderStrong,
     borderRadius: Radius.md,
   },
   typeChipActive: { backgroundColor: Colors.infoBg, borderColor: Colors.infoBorder },

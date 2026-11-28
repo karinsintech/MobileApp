@@ -4,10 +4,11 @@
 
 import React, { useMemo, useState } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView, Platform, Alert,
+  View, Text, TextInput, TouchableOpacity, StyleSheet, Modal, ScrollView, Platform, Alert,
 } from 'react-native';
 import dayjs from 'dayjs';
 import { Colors, FontSize, Spacing, Radius } from '../../../theme';
+import { IosDatePickerSheet } from '../../../components';
 import { requiresAdminContextPicker, type RoleKey } from '../../../types/auth';
 import { canShowAgentFilter } from '../../toll/components/TagInventoryFilterPanel';
 import {
@@ -112,8 +113,10 @@ export default function WalletTransactionFilterPanel({
     });
   }, [customers]);
 
-  const customerLabel = draft.customerName
-    ? uniqueCustomers.find((row) => row.firstName === draft.customerName)?.firstName ?? draft.customerName
+  // Store/send yapEntityId as customerId — matches web WalletTransactionReportHeader.
+  const selectedCustomer = uniqueCustomers.find((row) => row.yapEntityId === draft.customerId);
+  const customerLabel = selectedCustomer
+    ? `${selectedCustomer.yapEntityId} - ${selectedCustomer.firstName}`
     : 'All customers';
 
   const agentLabel = draft.agentId
@@ -192,32 +195,21 @@ export default function WalletTransactionFilterPanel({
       );
     }
 
+    if (!DatePickerComponent) {
+      ensureDatePicker();
+    }
+
     return (
-      <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-        <TouchableOpacity style={styles.modalBackdrop} activeOpacity={1} onPress={onClose}>
-          <View style={styles.dateSheet}>
-            <Text style={styles.modalTitle}>{field === 'fromDate' ? 'From Date' : 'To Date'}</Text>
-            {DatePickerComponent ? (
-              <DatePickerComponent
-                value={currentValue}
-                mode="date"
-                display="spinner"
-                themeVariant="dark"
-                minimumDate={minimumDate}
-                maximumDate={maxDate}
-                onChange={(_event: any, date?: Date) => {
-                  if (date) applyCustomDate(field, date);
-                }}
-              />
-            ) : (
-              <Text style={styles.dateLoading}>Loading calendar…</Text>
-            )}
-            <TouchableOpacity style={styles.searchBtn} onPress={onClose} activeOpacity={0.85}>
-              <Text style={styles.searchBtnText}>Done</Text>
-            </TouchableOpacity>
-          </View>
-        </TouchableOpacity>
-      </Modal>
+      <IosDatePickerSheet
+        visible
+        title={field === 'fromDate' ? 'From Date' : 'To Date'}
+        value={currentValue}
+        DatePickerComponent={DatePickerComponent}
+        minimumDate={minimumDate}
+        maximumDate={maxDate}
+        onChange={(date) => applyCustomDate(field, date)}
+        onClose={onClose}
+      />
     );
   };
 
@@ -251,6 +243,21 @@ export default function WalletTransactionFilterPanel({
       <SelectField label="Txn Type" value={txnTypeLabel} onPress={() => setTxnTypeOpen(true)} />
       <SelectField label="Wallet Type" value={walletTypeLabel} onPress={() => setWalletTypeOpen(true)} />
 
+      {/* Web Input name=txnRefNo — partial match on wallet_history.txn_ref_no */}
+      <View style={styles.textField}>
+        <Text style={styles.selectLabel}>Txn Ref No</Text>
+        <TextInput
+          style={styles.textInput}
+          value={draft.txnRefNo}
+          onChangeText={(txnRefNo) => onChange({ ...draft, txnRefNo })}
+          placeholder="Txn Ref No"
+          placeholderTextColor={Colors.text.subtle}
+          autoCapitalize="characters"
+          autoCorrect={false}
+          clearButtonMode="while-editing"
+        />
+      </View>
+
       <View style={styles.actions}>
         <TouchableOpacity style={styles.searchBtn} onPress={handleSearchPress} activeOpacity={0.85}>
           <Text style={styles.searchBtnText}>Search</Text>
@@ -263,7 +270,7 @@ export default function WalletTransactionFilterPanel({
       <PickerModal visible={customerOpen} title="Customer" onClose={() => setCustomerOpen(false)}>
         <TouchableOpacity
           style={styles.option}
-          onPress={() => { onChange({ ...draft, customerName: '' }); setCustomerOpen(false); }}
+          onPress={() => { onChange({ ...draft, customerId: '' }); setCustomerOpen(false); }}
         >
           <Text style={styles.optionText}>All customers</Text>
         </TouchableOpacity>
@@ -271,7 +278,7 @@ export default function WalletTransactionFilterPanel({
           <TouchableOpacity
             key={customer.yapEntityId}
             style={styles.option}
-            onPress={() => { onChange({ ...draft, customerName: customer.firstName }); setCustomerOpen(false); }}
+            onPress={() => { onChange({ ...draft, customerId: customer.yapEntityId }); setCustomerOpen(false); }}
           >
             <Text style={styles.optionText}>{customer.yapEntityId} - {customer.firstName}</Text>
           </TouchableOpacity>
@@ -369,6 +376,20 @@ const styles = StyleSheet.create({
   selectInRow: { flex: 1 },
   selectLabel: { fontSize: FontSize.xs, color: Colors.text.label, marginBottom: 4, fontWeight: '600' },
   selectValue: { fontSize: FontSize.sm, color: Colors.white, fontWeight: '600' },
+  textField: {
+    backgroundColor: Colors.glass.bg,
+    borderWidth: 1,
+    borderColor: Colors.glass.border,
+    borderRadius: Radius.md,
+    paddingHorizontal: Spacing[3],
+    paddingVertical: 10,
+  },
+  textInput: {
+    fontSize: FontSize.sm,
+    color: Colors.white,
+    fontWeight: '600',
+    paddingVertical: 2,
+  },
   row: { flexDirection: 'row', gap: 10 },
   dateSheet: {
     backgroundColor: Colors.bg.d2,

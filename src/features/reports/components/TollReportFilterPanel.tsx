@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import dayjs from 'dayjs';
 import { Colors, FontSize, Spacing, Radius } from '../../../theme';
+import { IosDatePickerSheet } from '../../../components';
 import { requiresAdminContextPicker, type RoleKey } from '../../../types/auth';
 import { canShowAgentFilter } from '../../toll/components/TagInventoryFilterPanel';
 import type { ReportCustomerOption, ReportVehicleOption } from '../../../services/api/reportApi';
@@ -229,8 +230,10 @@ export default function TollReportFilterPanel({
     return uniqueVehicles.filter((v) => (v.vehicleNo ?? '').toLowerCase().includes(q));
   }, [uniqueVehicles, vehicleSearch]);
 
-  const customerLabel = uniqueCustomers.find((c) => c.firstName === draft.customerName)
-    ? `${uniqueCustomers.find((c) => c.firstName === draft.customerName)?.yapEntityId} - ${draft.customerName}`
+  // Label from yapEntityId — API filter uses customerId, same as web Select value.
+  const selectedCustomer = uniqueCustomers.find((c) => c.yapEntityId === draft.customerId);
+  const customerLabel = selectedCustomer
+    ? `${selectedCustomer.yapEntityId} - ${selectedCustomer.firstName}`
     : 'All customers';
   const vehicleLabel = draft.vehicleNo || 'All vehicles';
   const agentLabel = agents.find((a) => String(a.id) === draft.agentId)?.agentName ?? 'All agents';
@@ -304,32 +307,21 @@ export default function TollReportFilterPanel({
       );
     }
 
+    if (!DatePickerComponent) {
+      ensureDatePicker();
+    }
+
     return (
-      <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-        <TouchableOpacity style={styles.modalBackdrop} activeOpacity={1} onPress={onClose}>
-          <View style={styles.dateSheet}>
-            <Text style={styles.modalTitle}>{field === 'fromDate' ? 'From Date' : 'To Date'}</Text>
-            {DatePickerComponent ? (
-              <DatePickerComponent
-                value={currentValue}
-                mode="date"
-                display="spinner"
-                themeVariant="dark"
-                minimumDate={minimumDate}
-                maximumDate={maxDate}
-                onChange={(_event: any, date?: Date) => {
-                  if (date) applyCustomDate(field, date);
-                }}
-              />
-            ) : (
-              <Text style={styles.dateLoading}>Loading calendar…</Text>
-            )}
-            <TouchableOpacity style={styles.searchBtn} onPress={onClose} activeOpacity={0.85}>
-              <Text style={styles.searchText}>Done</Text>
-            </TouchableOpacity>
-          </View>
-        </TouchableOpacity>
-      </Modal>
+      <IosDatePickerSheet
+        visible
+        title={field === 'fromDate' ? 'From Date' : 'To Date'}
+        value={currentValue}
+        DatePickerComponent={DatePickerComponent}
+        minimumDate={minimumDate}
+        maximumDate={maxDate}
+        onChange={(date) => applyCustomDate(field, date)}
+        onClose={onClose}
+      />
     );
   };
 
@@ -374,16 +366,16 @@ export default function TollReportFilterPanel({
       </View>
 
       <PickerModal visible={customerOpen} title="Customer" onClose={() => setCustomerOpen(false)}>
-        <TouchableOpacity style={styles.modalItem} onPress={() => { onChange({ ...draft, customerName: '' }); setCustomerOpen(false); }}>
+        <TouchableOpacity style={styles.modalItem} onPress={() => { onChange({ ...draft, customerId: '' }); setCustomerOpen(false); }}>
           <Text style={styles.modalItemText}>All customers</Text>
         </TouchableOpacity>
         {uniqueCustomers.map((customer) => (
           <TouchableOpacity
             key={customer.yapEntityId}
             style={styles.modalItem}
-            onPress={() => { onChange({ ...draft, customerName: customer.firstName }); setCustomerOpen(false); }}
+            onPress={() => { onChange({ ...draft, customerId: customer.yapEntityId }); setCustomerOpen(false); }}
           >
-            <Text style={[styles.modalItemText, draft.customerName === customer.firstName && styles.modalItemActive]}>
+            <Text style={[styles.modalItemText, draft.customerId === customer.yapEntityId && styles.modalItemActive]}>
               {customer.yapEntityId} - {customer.firstName}
             </Text>
           </TouchableOpacity>

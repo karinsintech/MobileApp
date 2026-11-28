@@ -1,20 +1,20 @@
 /**
  * Wallet Transaction Report — web /transaction/wallet-transaction-report parity.
+ * Ledger-only (wallet-transaction-data); recharge history stays on the Wallet menu feed.
+ * Mobile loads the full filtered result set (default: today) with no pagination UI.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, FlatList, StyleSheet, RefreshControl, TouchableOpacity, Alert, ActivityIndicator,
+  View, Text, FlatList, StyleSheet, RefreshControl, TouchableOpacity, Alert, ActivityIndicator, Platform,
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   walletApi,
-  fetchMergedWalletReportPage,
-  mapRechargeToReportRow,
-  mergeWalletReportPages,
-  type WalletReportListItem,
+  type WalletParams,
   type WalletReportRow,
 } from '../../../services/api/walletApi';
-import { apiClient } from '../../../services/api/client';
+import { apiClient, getApiErrorMessage } from '../../../services/api/client';
 import { useAppSelector } from '../../../store';
 import {
   LiquidBackground, GlassCard, SkeletonCard, EmptyState, ScreenHeader,
@@ -29,8 +29,7 @@ import WalletTransactionFilterPanel from '../components/WalletTransactionFilterP
 import WalletSummaryCards, { buildWalletSummaryCards } from '../components/WalletSummaryCards';
 import WalletTransactionDetailModal from '../components/WalletTransactionDetailModal';
 import {
-  EMPTY_WALLET_REPORT_FILTERS,
-  WALLET_PAGE_SIZE_OPTIONS,
+  DEFAULT_WALLET_REPORT_FILTERS,
   buildWalletReportQueryParams,
   formatWalletAmount,
   hasActiveWalletReportFilters,
@@ -39,6 +38,11 @@ import {
   type WalletReportFilters,
   type WalletReportDateRange,
 } from '../constants/walletReportFilters';
+
+/** Backend page chunk — UI shows the merged full set, not page controls. */
+const FETCH_PAGE_SIZE = 100;
+/** Safety cap so a runaway count cannot loop forever. */
+const MAX_FETCH_PAGES = 50;
 
 function Cell({ label, value, tone }: { label: string; value: string; tone?: 'credit' | 'debit' | 'failed' }) {
   const valueStyle = tone === 'credit'
@@ -57,29 +61,44 @@ function Cell({ label, value, tone }: { label: string; value: string; tone?: 'cr
   );
 }
 
+/** Stable row key so multi-page merges do not duplicate the same ledger entry. */
+function walletRowKey(row: WalletReportRow): string {
+  return `${row.txnRefNo ?? ''}-${row.txnDate ?? ''}-${row.txnAmount ?? ''}-${row.type ?? ''}`;
+}
+
+function appendWalletRows(existing: WalletReportRow[], nextPage: WalletReportRow[]): WalletReportRow[] {
+  const seen = new Set(existing.map(walletRowKey));
+  const merged = [...existing];
+  for (const row of nextPage) {
+    const key = walletRowKey(row);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(row);
+  }
+  return merged;
+}
+
 export default function WalletTransactionReportScreen() {
   const { user } = useAppSelector((s) => s.auth);
 
-  const [draftFilters, setDraftFilters] = useState<WalletReportFilters>(EMPTY_WALLET_REPORT_FILTERS);
-  const [appliedFilters, setAppliedFilters] = useState<WalletReportFilters>(EMPTY_WALLET_REPORT_FILTERS);
+  const [draftFilters, setDraftFilters] = useState<WalletReportFilters>(DEFAULT_WALLET_REPORT_FILTERS);
+  const [appliedFilters, setAppliedFilters] = useState<WalletReportFilters>(DEFAULT_WALLET_REPORT_FILTERS);
   const [customers, setCustomers] = useState<Array<{ yapEntityId: string; firstName: string }>>([]);
   const [agents, setAgents] = useState<Array<{ id: number; agentName: string }>>([]);
-  const [items, setItems] = useState<WalletReportListItem[]>([]);
-  const [walletCount, setWalletCount] = useState(0);
-  const [rechargeCount, setRechargeCount] = useState(0);
+  const [items, setItems] = useState<WalletReportRow[]>([]);
   const [total, setTotal] = useState(0);
   const [summaryCards, setSummaryCards] = useState(buildWalletSummaryCards());
-  const [pageNo, setPageNo] = useState(1);
-  const [pageSize, setPageSize] = useState<number>(25);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<'excel' | 'pdf' | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [selectedRecord, setSelectedRecord] = useState<WalletReportRow | null>(null);
 
-  const fetchingRef = useRef(false);
+  // Sequence id — newer fetches win; pull-to-refresh is never dropped by a hard lock.
+  const fetchSeqRef = useRef(0);
+  const filterSourcesLoadedRef = useRef(false);
 
   const showCustomerColumns = requiresAdminContextPicker(user?.roleKey);
   const showSummaryCards = user?.roleKey === 'ADMIN';
@@ -89,21 +108,18 @@ export default function WalletTransactionReportScreen() {
     [appliedFilters],
   );
 
-  const rangeStart = total === 0 ? 0 : 1;
-  const rangeEnd = items.length;
-  const hasMore = pageNo * pageSize < walletCount || pageNo * pageSize < rechargeCount;
-  const includeRecharge = !appliedFilters.txnType;
-
+  // Filter pickers are optional UI — load them after the ledger request starts.
   useEffect(() => {
+    if (!showFilters || filterSourcesLoadedRef.current) return;
+    filterSourcesLoadedRef.current = true;
+
     (async () => {
       try {
         const { data } = await walletApi.getCustomerList();
         setCustomers(data ?? []);
       } catch { /* optional filter source */ }
     })();
-  }, []);
 
-  useEffect(() => {
     if (!canShowAgentFilter(user?.roleKey)) return;
     (async () => {
       try {
@@ -112,58 +128,78 @@ export default function WalletTransactionReportScreen() {
         setAgents(agentRows.map((item: any) => ({ id: item.id, agentName: item.agentName })));
       } catch { /* optional filter source */ }
     })();
-  }, [user?.roleKey]);
+  }, [showFilters, user?.roleKey]);
 
   const fetchData = useCallback(async (
     filters: WalletReportFilters,
-    page: number,
-    size: number,
-    mode: 'replace' | 'append' | 'refresh' = 'replace',
+    isRefresh = false,
   ) => {
-    if (fetchingRef.current) return;
-    fetchingRef.current = true;
-
-    if (mode === 'refresh') setRefreshing(true);
-    else if (mode === 'append') setLoadingMore(true);
+    const seq = ++fetchSeqRef.current;
+    if (isRefresh) setRefreshing(true);
     else setLoading(true);
-
-    const shouldIncludeRecharge = !filters.txnType;
+    setError(null);
 
     try {
-      const queryParams = buildWalletReportQueryParams(filters, page, size);
-      const merged = await fetchMergedWalletReportPage(queryParams, shouldIncludeRecharge);
+      // Walk every backend page under the active filters so the list is complete
+      // (default today) without exposing mobile pagination controls.
+      let page = 1;
+      let merged: WalletReportRow[] = [];
+      let apiTotal = 0;
+      let cards = buildWalletSummaryCards();
 
-      if (mode === 'append') {
-        setItems((prev) => mergeWalletReportPages(prev, merged.items));
-      } else {
-        setItems(merged.items);
+      while (page <= MAX_FETCH_PAGES) {
+        if (seq !== fetchSeqRef.current) return;
+
+        const queryParams = buildWalletReportQueryParams(
+          filters,
+          page,
+          FETCH_PAGE_SIZE,
+        ) as WalletParams;
+        const { data } = await walletApi.getTransactions(queryParams);
+        const rows = data.rows ?? [];
+
+        if (page === 1) {
+          apiTotal = typeof data.count === 'number' ? data.count : rows.length;
+          cards = buildWalletSummaryCards(data.cards);
+        }
+
+        merged = appendWalletRows(merged, rows);
+
+        // Stop when the API reports exhaustion or the page came back short.
+        if (
+          rows.length === 0
+          || merged.length >= apiTotal
+          || rows.length < FETCH_PAGE_SIZE
+        ) {
+          break;
+        }
+        page += 1;
       }
 
-      setWalletCount(merged.walletCount);
-      setRechargeCount(shouldIncludeRecharge ? merged.rechargeCount : 0);
-      setTotal(merged.walletCount + (shouldIncludeRecharge ? merged.rechargeCount : 0));
-      setSummaryCards(buildWalletSummaryCards(merged.summaryCards));
-      setPageNo(page);
-      setPageSize(size);
-    } catch {
-      if (mode !== 'append') {
-        setItems([]);
-        setTotal(0);
-        setWalletCount(0);
-        setRechargeCount(0);
-        setSummaryCards(buildWalletSummaryCards());
-      }
+      if (seq !== fetchSeqRef.current) return;
+
+      setItems(merged);
+      setTotal(apiTotal || merged.length);
+      setSummaryCards(cards);
+    } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
+      setItems([]);
+      setTotal(0);
+      setSummaryCards(buildWalletSummaryCards());
+      setError(getApiErrorMessage(err, 'Could not load wallet transactions. Please try again.'));
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
-      setRefreshing(false);
-      fetchingRef.current = false;
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
-  useEffect(() => {
-    fetchData(appliedFilters, 1, pageSize, 'replace');
-  }, [appliedFilters, fetchData, pageSize]);
+  useFocusEffect(
+    useCallback(() => {
+      fetchData(appliedFilters);
+    }, [appliedFilters, fetchData]),
+  );
 
   const handleSearch = () => {
     setAppliedFilters({ ...draftFilters });
@@ -171,8 +207,8 @@ export default function WalletTransactionReportScreen() {
   };
 
   const handleReset = () => {
-    setDraftFilters(EMPTY_WALLET_REPORT_FILTERS);
-    setAppliedFilters(EMPTY_WALLET_REPORT_FILTERS);
+    setDraftFilters(DEFAULT_WALLET_REPORT_FILTERS);
+    setAppliedFilters(DEFAULT_WALLET_REPORT_FILTERS);
   };
 
   const handleSummarySelect = (dateRange: WalletReportDateRange) => {
@@ -186,17 +222,11 @@ export default function WalletTransactionReportScreen() {
     setAppliedFilters(next);
   };
 
-  const handleLoadMore = () => {
-    if (!loadingMore && !loading && hasMore) {
-      fetchData(appliedFilters, pageNo + 1, pageSize, 'append');
-    }
-  };
-
   const handleExport = async (format: 'excel' | 'pdf') => {
     setShowExportMenu(false);
     setExporting(format);
 
-    const exportParams = buildWalletReportQueryParams(appliedFilters, 1, pageSize);
+    const exportParams = buildWalletReportQueryParams(appliedFilters, 1, FETCH_PAGE_SIZE);
     delete exportParams.pageNo;
     delete exportParams.pageSize;
 
@@ -219,50 +249,32 @@ export default function WalletTransactionReportScreen() {
     }
   };
 
-  const renderItem = ({ item, index }: { item: WalletReportListItem; index: number }) => {
-    const displayRow: WalletReportRow = item.kind === 'wallet'
-      ? item.row
-      : mapRechargeToReportRow(item.row);
-    const amounts = walletTxnAmounts(displayRow);
-    const serialNo = index + 1;
-    const isRecharge = item.kind === 'recharge';
+  const renderItem = ({ item }: { item: WalletReportRow }) => {
+    const amounts = walletTxnAmounts(item);
 
     return (
       <TouchableOpacity
         activeOpacity={0.85}
-        onPress={() => setSelectedRecord(displayRow)}
+        onPress={() => setSelectedRecord(item)}
       >
         <GlassCard style={styles.card}>
           <View style={styles.cardHead}>
-            <Text style={styles.serialNo}>#{serialNo}</Text>
-            <View style={styles.cardHeadRight}>
-              {isRecharge ? (
-                <Text style={styles.rechargeBadge}>Recharge</Text>
-              ) : null}
-              <Text style={styles.viewLink}>View ›</Text>
-            </View>
+            <Text style={styles.viewLink}>View ›</Text>
           </View>
 
           {showCustomerColumns ? (
             <View style={styles.rowPair}>
-              <Cell
-                label="Customer Name"
-                value={
-                  displayRow.customer?.firstName
-                  ?? (item.kind === 'recharge' ? item.row.customerName : undefined)
-                  ?? '—'
-                }
-              />
-              <Cell label="Customer ID" value={displayRow.customer?.yapEntityId ?? '—'} />
+              <Cell label="Customer Name" value={item.customer?.firstName ?? '—'} />
+              <Cell label="Customer ID" value={item.customer?.yapEntityId ?? '—'} />
             </View>
           ) : null}
 
           <View style={styles.rowPair}>
-            <Cell label="Txn Date Time" value={displayRow.txnDate ? fmtDateTime(displayRow.txnDate) : '—'} />
-            <Cell label="Wallet Type" value={isRecharge ? 'Recharge' : walletTypeLabel(displayRow.walletType)} />
+            <Cell label="Txn Date Time" value={item.txnDate ? fmtDateTime(item.txnDate) : '—'} />
+            <Cell label="Wallet Type" value={walletTypeLabel(item.walletType)} />
           </View>
 
-          <Cell label="Txn Type" value={displayRow.txnType ?? '—'} />
+          <Cell label="Txn Type" value={item.txnType ?? '—'} />
 
           <View style={styles.amountRow}>
             <Cell label="Credit" value={amounts.credit ?? '—'} tone={amounts.credit ? 'credit' : undefined} />
@@ -273,45 +285,19 @@ export default function WalletTransactionReportScreen() {
           </View>
 
           <View style={styles.rowPair}>
-            <Cell label="Balance" value={formatWalletAmount(displayRow.balance)} />
-            <Cell label="Txn Status" value={displayRow.txnStatus ?? '—'} />
+            <Cell label="Balance" value={formatWalletAmount(item.balance)} />
+            <Cell label="Txn Status" value={item.txnStatus ?? '—'} />
           </View>
         </GlassCard>
       </TouchableOpacity>
     );
   };
 
-  const listFooter = (
-    <View style={styles.footer}>
-      <Text style={styles.footerText}>
-        Showing {rangeEnd === 0 ? 0 : `${rangeStart} - ${rangeEnd}`} of {total} items
-        {includeRecharge && rechargeCount > 0
-          ? ` (${walletCount} wallet · ${rechargeCount} recharge)`
-          : ''}
-      </Text>
-
-      <ScrollablePageSize
-        pageSize={pageSize}
-        onChange={(size) => {
-          setPageSize(size);
-          setPageNo(1);
-        }}
-      />
-
-      {loadingMore ? <ActivityIndicator color={Colors.blue} style={{ marginTop: 8 }} /> : null}
-      {!loadingMore && hasMore ? (
-        <TouchableOpacity style={styles.loadMoreBtn} onPress={handleLoadMore} activeOpacity={0.85}>
-          <Text style={styles.loadMoreText}>Load more</Text>
-        </TouchableOpacity>
-      ) : null}
-    </View>
-  );
-
   return (
     <LiquidBackground>
       <ScreenHeader
         title="Wallet Transaction Report"
-        subtitle={total ? `${items.length} loaded · ${total} total` : undefined}
+        subtitle={total ? `${total.toLocaleString('en-IN')} transactions` : undefined}
         showBack
         rightElement={(
           <View style={styles.headerActions}>
@@ -375,38 +361,47 @@ export default function WalletTransactionReportScreen() {
         />
       ) : null}
 
-      {loading && !refreshing ? (
-        <View style={{ padding: Spacing[4], gap: 8 }}>
-          {[1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}
-        </View>
-      ) : (
-        <FlatList
-          data={items}
-          keyExtractor={(item, index) => (
-            item.kind === 'wallet'
-              ? `wallet-${item.row.txnRefNo ?? item.row.txnDate}-${index}`
-              : `recharge-${item.row.orderId ?? item.row.id}-${index}`
-          )}
-          renderItem={renderItem}
-          contentContainerStyle={styles.list}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => fetchData(appliedFilters, 1, pageSize, 'refresh')}
-              tintColor={Colors.blue}
-            />
-          }
-          ListEmptyComponent={
+      {/* FlatList stays mounted so pull-to-refresh works on first load, empty, and error. */}
+      <FlatList
+        style={styles.flex}
+        data={loading && !refreshing && items.length === 0 ? [] : items}
+        keyExtractor={(item, index) => `${walletRowKey(item)}-${index}`}
+        renderItem={renderItem}
+        contentContainerStyle={styles.list}
+        removeClippedSubviews={false}
+        initialNumToRender={Platform.OS === 'ios' ? 12 : 10}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => fetchData(appliedFilters, true)}
+            tintColor={Colors.blue}
+          />
+        }
+        ListHeaderComponent={
+          loading && !refreshing && items.length === 0 ? (
+            <View style={{ gap: 8 }}>
+              {[1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}
+            </View>
+          ) : null
+        }
+        ListEmptyComponent={
+          loading && !refreshing ? null : (
             <EmptyState
-              title="No wallet transactions found"
+              title={error ? 'Couldn’t load report' : 'No wallet transactions found'}
               icon="💳"
-              subtitle="Try adjusting your filters or date range. Recharge history is included when no txn-type filter is set."
+              subtitle={error ?? 'Try adjusting your filters or date range.'}
             />
-          }
-          ListFooterComponent={items.length > 0 ? listFooter : null}
-          showsVerticalScrollIndicator={false}
-        />
-      )}
+          )
+        }
+        ListFooterComponent={
+          items.length > 0 && !(loading && !refreshing) ? (
+            <Text style={styles.footerText}>
+              {total.toLocaleString('en-IN')} transactions
+            </Text>
+          ) : null
+        }
+        showsVerticalScrollIndicator={false}
+      />
 
       <WalletTransactionDetailModal
         record={selectedRecord}
@@ -416,35 +411,8 @@ export default function WalletTransactionReportScreen() {
   );
 }
 
-function ScrollablePageSize({
-  pageSize,
-  onChange,
-}: {
-  pageSize: number;
-  onChange: (size: number) => void;
-}) {
-  return (
-    <View style={styles.pageSizeRow}>
-      {WALLET_PAGE_SIZE_OPTIONS.map((size) => {
-        const isActive = pageSize === size;
-        return (
-          <TouchableOpacity
-            key={size}
-            style={[styles.pageSizeChip, isActive && styles.pageSizeChipActive]}
-            onPress={() => onChange(size)}
-            activeOpacity={0.85}
-          >
-            <Text style={[styles.pageSizeText, isActive && styles.pageSizeTextActive]}>
-              {size} / page
-            </Text>
-          </TouchableOpacity>
-        );
-      })}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -503,19 +471,7 @@ const styles = StyleSheet.create({
   exportOptionText: { fontSize: FontSize.sm, fontWeight: '700', color: Colors.infoLight },
   list: { paddingHorizontal: Spacing[4], paddingTop: Spacing[2], gap: 8, paddingBottom: 32 },
   card: { padding: 13, gap: 10 },
-  cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  cardHeadRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  rechargeBadge: {
-    fontSize: FontSize.xs,
-    fontWeight: '700',
-    color: Colors.successLight,
-    backgroundColor: Colors.successBg,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-    overflow: 'hidden',
-  },
-  serialNo: { fontSize: FontSize.xs, color: Colors.text.subtle, fontWeight: '700' },
+  cardHead: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' },
   viewLink: { fontSize: FontSize.xs, color: Colors.infoLight, fontWeight: '700' },
   rowPair: { flexDirection: 'row', gap: 10 },
   amountRow: { flexDirection: 'row', gap: 10 },
@@ -525,31 +481,11 @@ const styles = StyleSheet.create({
   cellValueCredit: { fontSize: FontSize.sm, color: Colors.successLight, fontWeight: '700' },
   cellValueDebit: { fontSize: FontSize.sm, color: Colors.dangerLight, fontWeight: '700' },
   cellValueFailed: { fontSize: FontSize.sm, color: Colors.warningLight, fontWeight: '700' },
-  footer: { paddingTop: Spacing[3], paddingBottom: Spacing[2], gap: 10, alignItems: 'center' },
-  footerText: { fontSize: FontSize.xs, color: Colors.text.subtle, textAlign: 'center' },
-  pageSizeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' },
-  pageSizeChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: Colors.glass.border,
-    backgroundColor: Colors.glass.bg,
+  footerText: {
+    fontSize: FontSize.xs,
+    color: Colors.text.subtle,
+    textAlign: 'center',
+    paddingTop: Spacing[3],
+    paddingBottom: Spacing[2],
   },
-  pageSizeChipActive: {
-    borderColor: Colors.infoBorder,
-    backgroundColor: Colors.infoBg,
-  },
-  pageSizeText: { fontSize: FontSize.xs, color: Colors.text.secondary, fontWeight: '600' },
-  pageSizeTextActive: { color: Colors.infoLight },
-  loadMoreBtn: {
-    marginTop: 4,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: Radius.md,
-    backgroundColor: Colors.glass.bg,
-    borderWidth: 1,
-    borderColor: Colors.glass.border,
-  },
-  loadMoreText: { fontSize: FontSize.sm, fontWeight: '700', color: Colors.infoLight },
 });

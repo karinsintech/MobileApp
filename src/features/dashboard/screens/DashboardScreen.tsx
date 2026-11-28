@@ -48,6 +48,8 @@ import {
   DEFAULT_DASHBOARD_TOLL_PERIOD,
   mapTollPeriodToListRange,
 } from '../constants/dashboardDefaults';
+import { PrivilegeIds } from '../../../types/accessMenus';
+import { useHasAccess } from '../../../hooks/useHasAccess';
 import type {TollPeriod} from '../../../types/dashboard';
 import FleetHealthHeroCard from '../components/FleetHealthHeroCard';
 import CriticalActionStrip from '../components/CriticalActionStrip';
@@ -125,9 +127,11 @@ export default function DashboardScreen() {
 
   const showCustomerPicker = user ? requiresContextSelection(user.roleKey) : false;
 
+  // Same as web FleetDashboard: privilege + API hasIncentiveReport (not amount fallback).
+  const hasCommissionMenu = useHasAccess(PrivilegeIds.COMMISSION_REPORT_MENU);
   const hasIncentiveProgram = useMemo(
-    () => hasIncentiveProgramFromSummary(data?.savings),
-    [data?.savings],
+    () => hasCommissionMenu && hasIncentiveProgramFromSummary(data?.savings),
+    [hasCommissionMenu, data?.savings],
   );
 
   const fySavings = useMemo(
@@ -245,10 +249,10 @@ export default function DashboardScreen() {
     () => nav.navigate('More', { screen: 'Profile' }),
     [nav],
   );
-  const handleContextChange = useCallback(() => fetchData(true), [fetchData]);
-
   useEffect(() => {
-    // Admin roles must pick a customer first; skip the fetch until one is chosen.
+    // Admin / CGA must pick a customer first; skip the fetch until one is chosen.
+    // customerId changes from the picker already drive this effect — do not also
+    // wire onContextChange→fetchData or every switch hits the summary API twice.
     if (showCustomerPicker && !customerId) return;
     fetchData();
   }, [customerId, showCustomerPicker, fetchData]);
@@ -272,10 +276,7 @@ export default function DashboardScreen() {
           </Text>
           {showCustomerPicker ? (
             <View style={styles.customerPickerSlot}>
-              <CustomerContextDropdown
-                variant="inline"
-                onContextChange={handleContextChange}
-              />
+              <CustomerContextDropdown variant="inline" />
             </View>
           ) : (
             <Text style={styles.customerName} numberOfLines={1} ellipsizeMode="tail">

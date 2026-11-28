@@ -113,7 +113,9 @@ function uniqueCustomers(rows: CustomerFilterOption[]): CustomerFilterOption[] {
 
 export default function VehiclesScreen() {
   const nav = useNavigation<any>();
-  const { user } = useAppSelector(selectAuthState);
+  const { user, dashboardContext } = useAppSelector(selectAuthState);
+  // CGA / admin switch updates session scope — list must refetch even when filters are unchanged.
+  const customerScopeId = dashboardContext?.customerId ?? user?.defaultCustomerId ?? null;
 
   const [activeCard, setActiveCard] = useState<string | null>('total');
   const [draftFilters, setDraftFilters] = useState<VehicleFilters>(EMPTY_VEHICLE_FILTERS);
@@ -247,10 +249,10 @@ export default function VehiclesScreen() {
     }
   }, []);
 
-  // Refetch when applied filters, agent, or status card change.
+  // Refetch when filters/card change, and when CGA/admin switches the active customer.
   useEffect(() => {
     fetchData(appliedFilters, appliedAgentId, activeCardConfig);
-  }, [fetchData, appliedFilters, appliedAgentId, activeCardConfig]);
+  }, [fetchData, appliedFilters, appliedAgentId, activeCardConfig, customerScopeId]);
 
   const handleCardPress = (card: VehicleStatusCard) => {
     // Toggle off → clear card filter (web has no vehicleStatuses). Same card again keeps it.
@@ -386,20 +388,18 @@ export default function VehiclesScreen() {
             ) : null}
           </TouchableOpacity>
           <View style={styles.right}>
-            <View style={styles.switchWrap}>
-              <Switch
-                value={isStatusOn}
-                onValueChange={(checked) => confirmVehicleToggle(item, checked)}
-                disabled={isToggling}
-                trackColor={{
-                  false: Colors.dangerLight,
-                  true: Colors.success,
-                }}
-                thumbColor={Colors.white}
-                ios_backgroundColor={Colors.dangerLight}
-                style={styles.statusSwitch}
-              />
-            </View>
+            <Switch
+              value={isStatusOn}
+              onValueChange={(checked) => confirmVehicleToggle(item, checked)}
+              disabled={isToggling}
+              trackColor={{
+                false: Colors.dangerLight,
+                true: Colors.success,
+              }}
+              thumbColor={Colors.white}
+              ios_backgroundColor={Colors.dangerLight}
+              style={styles.statusSwitch}
+            />
             <Text style={styles.yapStatus} numberOfLines={1} ellipsizeMode="tail">
               {item.tagStatus}
             </Text>
@@ -608,8 +608,7 @@ const styles = StyleSheet.create({
   },
   list: { paddingHorizontal: Spacing[4], gap: 8, paddingBottom: 32 },
   card: { padding: 13, overflow: 'hidden' },
-  // Keep plate/status on one row; iOS ignores % maxWidth on wrap-sized children,
-  // so a long yapStatus must not be allowed to grow the trailing column.
+  // Plate on the left, status toggle flush to the trailing edge of the card.
   cardTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -619,26 +618,21 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     gap: 2,
-    paddingRight: 10,
+    paddingRight: 12,
   },
+  // Hug content and pin to the right — avoid a fixed wide column that centers the switch on iOS.
   right: {
-    width: 118,
     flexGrow: 0,
     flexShrink: 0,
-    alignItems: 'center',
+    alignItems: 'flex-end',
     justifyContent: 'center',
     gap: 4,
+    maxWidth: 140,
   },
-  switchWrap: {
-    width: '100%',
-    alignItems: 'flex-end',
-    justifyContent: 'flex-end',
-  },
-  // UISwitch layout box is wider than the knob; slight scale keeps the visual
-  // centered with ALLOCATED-length labels on every row.
+  // Slight iOS scale only; alignSelf keeps the visual knob on the trailing edge.
   statusSwitch: Platform.OS === 'ios'
-    ? { transform: [{ scaleX: 0.86 }, { scaleY: 0.86 }] }
-    : {},
+    ? { transform: [{ scaleX: 0.9 }, { scaleY: 0.9 }], alignSelf: 'flex-end' }
+    : { alignSelf: 'flex-end' },
   vehicleNo: {
     fontSize: FontSize.lg,
     fontWeight: '700',
@@ -648,7 +642,7 @@ const styles = StyleSheet.create({
   customer: { fontSize: FontSize.sm, color: Colors.text.secondary },
   group: { fontSize: FontSize.xs, color: Colors.text.subtle },
   yapStatus: {
-    width: '100%',
+    maxWidth: 140,
     fontSize: FontSize.xs,
     color: Colors.text.subtle,
     textAlign: 'right',
