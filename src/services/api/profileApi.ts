@@ -23,6 +23,11 @@ export interface CustomerProfileRow {
   status?: number | null;
   customerType?: number | null;
   balance?: string | number | null;
+  /**
+   * Lifetime GENERAL-SECURITYDEPOSIT wallet debits for this customer.
+   * Same field as web UserProfile Fastag Balance Details.
+   */
+  securityDeposit?: string | number | null;
   autoFundTransfer?: number | null;
   balanceLastUpdatedAt?: string;
   walletDetails?: WalletBankDetails;

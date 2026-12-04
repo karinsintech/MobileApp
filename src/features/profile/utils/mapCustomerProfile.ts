@@ -50,6 +50,8 @@ export interface CustomerProfileView {
   customerType: number | null;
   minimumBalance: string;
   balance: string;
+  /** Lifetime GENERAL-SECURITYDEPOSIT debits — web UserProfile Balance Details. */
+  securityDeposit: string;
   autoFundTransfer: number | null;
   balanceLastUpdatedAt: string;
   fastagYesBank: WalletDetailField[];
@@ -127,6 +129,9 @@ export function mapCustomerProfileRow(
     minimumBalance:
       data.minimumBalance != null ? String(data.minimumBalance) : '',
     balance: data.balance != null ? String(data.balance) : '',
+    // Sum of GENERAL-SECURITYDEPOSIT wallet debits — same mapping as web UserProfile.
+    securityDeposit:
+      data.securityDeposit != null ? String(data.securityDeposit) : '',
     autoFundTransfer: data.autoFundTransfer ?? null,
     balanceLastUpdatedAt: data.balanceLastUpdatedAt ?? '',
     fastagYesBank: mapWalletFields(data.walletDetails, roleKey),

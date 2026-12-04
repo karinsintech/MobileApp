@@ -117,6 +117,12 @@ export function FastagDetailsSections({
           }
         />
         <View style={styles.divider} />
+        {/* Same order as web Balance Details: Balance → Security Deposit → Fund Transfer Threshold */}
+        <DetailLine
+          label="Security Deposit"
+          value={displayValue(profile.securityDeposit)}
+        />
+        <View style={styles.divider} />
         <DetailLine
           label="Fund Transfer Threshold"
           value={displayValue(profile.autoFundThreshold)}
