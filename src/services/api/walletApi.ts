@@ -139,11 +139,19 @@ export const walletApi = {
   getRecharges: (params: RechargeQueryParams) =>
     apiClient.get<RechargeTransactionResponse>('/transaction/recharge', { params }),
 
-  /** Web parity — POST /transaction/recharge/process-recharge */
-  processRecharge: (payload: { amount: string | number; customerId?: string }) =>
+  /**
+   * Web parity — POST /transaction/recharge/process-recharge.
+   * Always send client:'mobile' so Zaakpay /status deep-links back into the app
+   * (web omits it / sends 'web' and returns to /fastag/recharge).
+   */
+  processRecharge: (payload: {
+    amount: string | number;
+    customerId?: string;
+    client?: 'mobile' | 'web';
+  }) =>
     apiClient.post<ProcessRechargeResponse>(
       '/transaction/recharge/process-recharge',
-      payload,
+      { client: 'mobile', ...payload },
     ),
 
   /** Web parity — POST /transaction/recharge/check-txn-status */
@@ -191,6 +199,8 @@ export function mapWalletTransactionRow(
 ): WalletTransaction {
   const isFailed = row.txnStatus === 'PAYMENT_FAILURE';
   const isCredit = row.type === 1 && !isFailed;
+  // Pass through API txnStatus so the list never invents a settled outcome.
+  const status = row.txnStatus ? String(row.txnStatus) : undefined;
 
   return {
     id: index,
@@ -201,7 +211,20 @@ export function mapWalletTransactionRow(
     referenceNo: row.txnRefNo ?? '',
     balance: Number(row.balance) || 0,
     source: 'wallet',
+    ...(status ? { status } : {}),
   };
+}
+
+/**
+ * Prefer YAP status (wallet credit) over Zaakpay (PG) — same fields the recharge
+ * list API returns. Empty/null stays pending; never coerce pending → success.
+ */
+export function resolveRechargeBackendStatus(row: RechargeTransactionRow): string {
+  const yap = String(row.yapStatus ?? '').trim();
+  if (yap) return yap.toUpperCase();
+  const zaakpay = String(row.zaakpayStatus ?? '').trim();
+  if (zaakpay) return zaakpay.toUpperCase();
+  return 'PENDING';
 }
 
 /** Maps /transaction/recharge rows into the same list shape as wallet debits/credits. */
@@ -209,20 +232,23 @@ export function mapRechargeTransactionRow(
   row: RechargeTransactionRow,
   index: number,
 ): WalletTransaction {
-  const statusText = String(row.yapStatus ?? row.zaakpayStatus ?? '');
-  const isFailed = /fail|reject|cancel|error/i.test(statusText);
+  // Status comes only from API yapStatus / zaakpayStatus — not inferred as SUCCESS.
+  const status = resolveRechargeBackendStatus(row);
+  const isFailed = /FAIL|REJECT|CANCEL|ERROR/.test(status);
   const walletLabel = formatWalletTypeLabel(row.transferredWalletType);
   const baseDesc = walletLabel !== '—' ? `Wallet Recharge · ${walletLabel}` : 'Wallet Recharge';
 
   return {
     id: row.id ?? index,
+    // Only failed settles as debit-styled; success and pending keep credit direction (amount from API).
     transactionType: isFailed ? 'DR' : 'CR',
     amount: Number(row.amount) || 0,
-    description: isFailed ? `${baseDesc} (${statusText || 'Failed'})` : baseDesc,
+    description: baseDesc,
     transactionDate: row.createdDate ?? '',
     referenceNo: row.orderId ?? row.pgTransactionId ?? '',
     balance: 0,
     source: 'recharge',
+    status,
   };
 }
 

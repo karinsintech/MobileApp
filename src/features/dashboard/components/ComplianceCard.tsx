@@ -21,6 +21,11 @@ const MAX_FONT_SCALE = 1.2;
 
 interface ComplianceCardProps {
   compliance?: ComplianceSummary | null;
+  /**
+   * Fleet size from dashboard summary (`fleet.total`) — same source as web
+   * ComplianceSection. Never invent a vehicle count of 1 for empty fleets.
+   */
+  totalVehicles?: number;
   onViewAll?: () => void;
   /** Drill into VAHAN RC list with expiry filters (web count-link parity). */
   onCompliancePress?: (params: RcListNavParams) => void;
@@ -210,23 +215,31 @@ function BlacklistBar({
   );
 }
 
-function ComplianceCard({ compliance, onViewAll, onCompliancePress }: ComplianceCardProps) {
+function ComplianceCard({
+  compliance,
+  totalVehicles: totalVehiclesProp,
+  onViewAll,
+  onCompliancePress,
+}: ComplianceCardProps) {
   const { width: screenWidth } = useWindowDimensions();
   // Phones under ~400px need stacked header + flexible bars so labels/counts don't clip.
   const isNarrow = screenWidth < 400;
   const total = compliance?.totalAlerts ?? 0;
-  const blacklistCount = compliance?.blacklistCount ?? 0;
-  const totalVehicles = compliance?.totalVehicles ?? 0;
+  // Blacklist count is API-only (yap/VAHAN) — never derived or defaulted to 1 on the client.
+  const blacklistCount = Math.max(0, Number(compliance?.blacklistCount ?? 0) || 0);
+  // Prefer fleet.total (web parity); fall back to compliance.totalVehicles from the same summary.
+  const fleetSize = Math.max(
+    0,
+    Number(
+      totalVehiclesProp
+      ?? compliance?.totalVehicles
+      ?? 0,
+    ) || 0,
+  );
   const allClear = total === 0;
 
-  // Scale bars to fleet size so compliant (green) segments are visible alongside alerts.
-  const maxVal = DOCS.reduce((m, { key }) => {
-    const item = compliance?.[key];
-    const expired = item?.expired ?? 0;
-    const expiring = item?.exp30 ?? item?.expiringSoon ?? 0;
-    const valid = item?.valid ?? 0;
-    return Math.max(m, expired + expiring + valid);
-  }, totalVehicles);
+  // Bar scale uses real fleet size only — do not coerce empty fleets to 1.
+  const barMax = Math.max(fleetSize, 0);
 
   return (
     <GlassCard style={styles.card}>
@@ -266,15 +279,15 @@ function ComplianceCard({ compliance, onViewAll, onCompliancePress }: Compliance
             docKey={key}
             label={label}
             item={compliance?.[key]}
-            max={Math.max(maxVal, 1)}
+            max={barMax}
             compact={isNarrow}
             onCompliancePress={onCompliancePress}
           />
         ))}
-        {/* After NP — same bar + count columns as web BlacklistBar. */}
+        {/* After NP — same bar + count columns as web BlacklistBar; counts from API. */}
         <BlacklistBar
           blacklistCount={blacklistCount}
-          totalVehicles={totalVehicles > 0 ? totalVehicles : Math.max(maxVal, 1)}
+          totalVehicles={fleetSize}
           compact={isNarrow}
           onCompliancePress={onCompliancePress}
         />

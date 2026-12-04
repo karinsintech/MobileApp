@@ -283,6 +283,11 @@ export interface WalletTransaction {
   balance: number;
   /** Which ledger this row came from when the list merges wallet + recharge feeds. */
   source?: 'wallet' | 'recharge';
+  /**
+   * Backend status verbatim (e.g. yapStatus / zaakpayStatus / txnStatus).
+   * UI must not invent SUCCESS — pending FASTag recharges stay PENDING until API says otherwise.
+   */
+  status?: string;
 }
 
 export interface RCRecord {

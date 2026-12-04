@@ -56,6 +56,8 @@ export default function WalletRechargeTab({
   const [checkingCustomer, setCheckingCustomer] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [zaakpayCheckoutUrl, setZaakpayCheckoutUrl] = useState<string | null>(null);
+  // Kept beside checkoutUrl so UPI resume can poll check-txn-status after GPay/PhonePe.
+  const [zaakpayOrderId, setZaakpayOrderId] = useState<string | null>(null);
 
   const isAmountValid = useMemo(
     () => amount.trim() !== '' && /^[0-9]+$/.test(amount) && Number(amount) > 0,
@@ -146,6 +148,8 @@ export default function WalletRechargeTab({
     try {
       const { data } = await walletApi.processRecharge({
         amount,
+        // Marks this checkout as mobile so /status returns to the app deep link.
+        client: 'mobile',
         // Only send when picker selected a target; CGA relies on active customer session.
         ...(customerId ? { customerId } : {}),
       });
@@ -160,8 +164,10 @@ export default function WalletRechargeTab({
       } = data;
 
       // Zaakpay — in-app WebView intercepts web return URL (/transaction/recharge/?...).
+      // orderId is required so returning from GPay/PhonePe can poll check-txn-status.
       if (checkoutUrl) {
         setZaakpayCheckoutUrl(checkoutUrl);
+        setZaakpayOrderId(orderId ?? null);
         return;
       }
 
@@ -328,9 +334,14 @@ export default function WalletRechargeTab({
 
       <ZaakpayCheckoutModal
         checkoutUrl={zaakpayCheckoutUrl}
-        onClose={() => setZaakpayCheckoutUrl(null)}
+        orderId={zaakpayOrderId}
+        onClose={() => {
+          setZaakpayCheckoutUrl(null);
+          setZaakpayOrderId(null);
+        }}
         onComplete={(payload) => {
           setZaakpayCheckoutUrl(null);
+          setZaakpayOrderId(null);
           setAmount('');
           setSelectedAmount(null);
           setCustomerId(null);

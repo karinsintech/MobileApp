@@ -16,7 +16,7 @@ import {
 } from '../../../services/api/walletApi';
 import { useAppSelector } from '../../../store';
 import {
-  LiquidBackground, GlassCard, SkeletonCard, EmptyState, ScreenHeader,
+  LiquidBackground, GlassCard, SkeletonCard, EmptyState, ScreenHeader, StatusPill,
 } from '../../../components';
 import { Colors, FontSize, Spacing } from '../../../theme';
 import { formatINR, fmtDateTime } from '../../../utils/format';
@@ -29,6 +29,29 @@ const RECENT_PAGE_SIZE = 30;
 
 function TransactionDivider() {
   return <View style={styles.divider} />;
+}
+
+/** Map backend status text to pill colors — do not invent SUCCESS for empty/pending. */
+function statusPillVariant(
+  status?: string,
+): 'success' | 'warning' | 'danger' | 'neutral' {
+  const normalized = String(status ?? '').toUpperCase();
+  if (/SUCCESS|COMPLETED/.test(normalized)) return 'success';
+  if (/FAIL|REJECT|CANCEL|ERROR|PAYMENT_FAILURE/.test(normalized)) return 'danger';
+  if (/PENDING|INITIAT|PROCESS/.test(normalized)) return 'warning';
+  return 'neutral';
+}
+
+/** Amount color: pending recharges must not look like settled success credits. */
+function amountTone(
+  item: WalletTransaction,
+): 'cr' | 'dr' | 'pending' {
+  if (item.transactionType === 'DR') return 'dr';
+  const variant = statusPillVariant(item.status);
+  if (variant === 'warning' || (item.source === 'recharge' && variant !== 'success')) {
+    return 'pending';
+  }
+  return 'cr';
 }
 
 export default function WalletScreen() {
@@ -95,23 +118,47 @@ export default function WalletScreen() {
     setRefreshing(false);
   }, [refetchWallet, fetchTransactions]);
 
-  const renderTxn = ({ item }: { item: WalletTransaction }) => (
-    <View style={styles.txnRow}>
-      <View style={[styles.txnIcon, item.transactionType === 'CR' ? styles.txnIconCr : styles.txnIconDr]}>
-        <Text style={styles.txnArrow}>{item.transactionType === 'CR' ? '↑' : '↓'}</Text>
+  const renderTxn = ({ item }: { item: WalletTransaction }) => {
+    const tone = amountTone(item);
+    const showStatus = Boolean(item.status);
+
+    return (
+      <View style={styles.txnRow}>
+        <View
+          style={[
+            styles.txnIcon,
+            tone === 'dr' ? styles.txnIconDr : tone === 'pending' ? styles.txnIconPending : styles.txnIconCr,
+          ]}
+        >
+          <Text style={styles.txnArrow}>{item.transactionType === 'CR' ? '↑' : '↓'}</Text>
+        </View>
+        <View style={styles.txnInfo}>
+          <Text style={styles.txnDesc} numberOfLines={1}>{item.description}</Text>
+          {item.vehicleNo ? (
+            <Text style={styles.txnVehicle}>{item.vehicleNo}</Text>
+          ) : null}
+          <View style={styles.txnMetaRow}>
+            <Text style={styles.txnDate}>{fmtDateTime(item.transactionDate)}</Text>
+            {showStatus ? (
+              <StatusPill
+                label={String(item.status)}
+                variant={statusPillVariant(item.status)}
+                small
+              />
+            ) : null}
+          </View>
+        </View>
+        <Text
+          style={[
+            styles.txnAmount,
+            tone === 'dr' ? styles.txnAmtDr : tone === 'pending' ? styles.txnAmtPending : styles.txnAmtCr,
+          ]}
+        >
+          {item.transactionType === 'CR' ? '+' : '-'}{formatINR(item.amount)}
+        </Text>
       </View>
-      <View style={styles.txnInfo}>
-        <Text style={styles.txnDesc} numberOfLines={1}>{item.description}</Text>
-        {item.vehicleNo ? (
-          <Text style={styles.txnVehicle}>{item.vehicleNo}</Text>
-        ) : null}
-        <Text style={styles.txnDate}>{fmtDateTime(item.transactionDate)}</Text>
-      </View>
-      <Text style={[styles.txnAmount, item.transactionType === 'CR' ? styles.txnAmtCr : styles.txnAmtDr]}>
-        {item.transactionType === 'CR' ? '+' : '-'}{formatINR(item.amount)}
-      </Text>
-    </View>
-  );
+    );
+  };
 
   const isLoading = walletLoading || txnsLoading;
   const isRefreshing = walletRefreshing || refreshing;
@@ -211,13 +258,22 @@ const styles = StyleSheet.create({
   },
   txnIconCr: { backgroundColor: Colors.successBg, borderWidth: 1, borderColor: Colors.successBorder },
   txnIconDr: { backgroundColor: Colors.dangerBg, borderWidth: 1, borderColor: Colors.dangerBorder },
+  txnIconPending: { backgroundColor: Colors.warningBg, borderWidth: 1, borderColor: Colors.warningBorder },
   txnArrow: { fontSize: FontSize.xl, fontWeight: '700', color: Colors.white },
   txnInfo: { flex: 1, gap: 2 },
   txnDesc: { fontSize: FontSize.base, fontWeight: '600', color: Colors.white },
   txnVehicle: { fontSize: FontSize.sm, color: Colors.text.secondary, fontFamily: 'monospace' },
+  txnMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 2,
+  },
   txnDate: { fontSize: FontSize.xs, color: Colors.text.subtle },
   txnAmount: { fontSize: FontSize.base, fontWeight: '700' },
   txnAmtCr: { color: Colors.successLight },
   txnAmtDr: { color: Colors.dangerLight },
+  txnAmtPending: { color: Colors.warningLight },
   divider: { height: 1, backgroundColor: Colors.divider, marginHorizontal: Spacing[4] },
 });

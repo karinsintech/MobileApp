@@ -395,9 +395,10 @@ export default function DashboardScreen() {
           onNavigate={handleNavigateSavings}
         />
 
-        {/* VAHAN compliance — per-document expiry health */}
+        {/* VAHAN compliance — per-document expiry health (fleet.total like web). */}
         <ComplianceCard
           compliance={data?.compliance}
+          totalVehicles={data?.fleet?.total ?? 0}
           onViewAll={handleNavigateRCList}
           onCompliancePress={handleNavigateRCListFiltered}
         />

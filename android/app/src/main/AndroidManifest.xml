@@ -64,13 +64,26 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
-        <intent-filter>
+        <!--
+          autoVerify so Zaakpay HTTPS return opens Karins instead of Chrome after UPI.
+          Requires /.well-known/assetlinks.json on fleet.karins.in (and testfleet).
+        -->
+        <intent-filter android:autoVerify="true">
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.DEFAULT" />
             <category android:name="android.intent.category.BROWSABLE" />
             <data
               android:scheme="https"
               android:host="fleet.karins.in"
+              android:pathPrefix="/transaction/recharge" />
+        </intent-filter>
+        <intent-filter android:autoVerify="true">
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data
+              android:scheme="https"
+              android:host="testfleet.karins.in"
               android:pathPrefix="/transaction/recharge" />
         </intent-filter>
       </activity>
