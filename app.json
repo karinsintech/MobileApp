@@ -4,7 +4,7 @@
   "expo": {
     "name": "Karins Fleet",
     "slug": "karins-fleet",
-    "version": "2.1.13",
+    "version": "2.1.15",
     "ios": {
       "bundleIdentifier": "com.karins"
     },

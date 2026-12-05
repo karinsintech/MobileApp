@@ -79,6 +79,9 @@ const PUBLIC_AUTH_PATHS = [
   // server scope the reset to the old session instead of the submitted number.
   '/user/forgot-password',
   '/auth/sendOtp',
+  // Mobile verification runs before any session exists (unverified accounts
+  // are never signed in), so it must not carry a stale Bearer token either.
+  '/auth/otpVerify',
   // Request Demo (web /signup) — public lead capture before any session exists.
   '/enquiry/submit',
   // Featured module list for the demo form; admin create/update live under

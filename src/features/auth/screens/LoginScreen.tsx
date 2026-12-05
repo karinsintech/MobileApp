@@ -19,6 +19,7 @@ import {
   signInWithPin,
   signInWithBiometric,
   clearError,
+  ACCOUNT_NOT_VERIFIED_MESSAGE,
 } from '../../../store/slices/authSlice';
 import { LiquidBackground, GlassCard } from '../../../components';
 import { Colors, FontFamily, FontSize, Spacing, Radius } from '../../../theme';
@@ -157,9 +158,18 @@ export default function LoginScreen({ navigation }: Props) {
         (typeof result.payload === 'string' && result.payload.trim())
         || (typeof result.error?.message === 'string' && result.error.message.trim())
         || 'Unable to sign in. Please try again.';
+      // Unverified accounts get the inline "Verify now" prompt (as on web)
+      // instead of a dead-end alert.
+      if (message === ACCOUNT_NOT_VERIFIED_MESSAGE) return;
       Alert.alert('Sign in failed', message);
       return;
     }
+  };
+
+  /** Hands the typed mobile to the OTP screen — sign-in gave no session to read it from. */
+  const handleVerifyNow = () => {
+    dispatch(clearError());
+    navigation.navigate('OTPVerify', { mobileNo: mobileNo.trim() });
   };
 
   const handlePinModalSubmit = useCallback(async (pin: string) => {
@@ -318,7 +328,19 @@ export default function LoginScreen({ navigation }: Props) {
 
                 {error ? (
                   <View style={styles.errorBox}>
-                    <Text style={styles.errorText}>{error}</Text>
+                    <Text style={styles.errorText}>
+                      {error}
+                      {error === ACCOUNT_NOT_VERIFIED_MESSAGE ? (
+                        <Text
+                          style={styles.verifyNowLink}
+                          onPress={handleVerifyNow}
+                          accessibilityRole="button"
+                          accessibilityLabel="Verify now"
+                        >
+                          {' '}Verify now
+                        </Text>
+                      ) : null}
+                    </Text>
                   </View>
                 ) : null}
 
@@ -460,6 +482,7 @@ const styles = StyleSheet.create({
   eyeIcon:      { fontSize: 16 },
   errorBox:     { backgroundColor: Colors.dangerBg, borderRadius: Radius.md, padding: 10, marginBottom: 10 },
   errorText:    { color: Colors.dangerLight, fontSize: FontSize.sm, fontWeight: '500' },
+  verifyNowLink: { color: Colors.infoLight, fontWeight: '800', textDecorationLine: 'underline' },
   forgotBtn:    { alignSelf: 'flex-end', marginBottom: Spacing[5] },
   forgotText:   { color: Colors.infoLight, fontSize: FontSize.base, fontWeight: '500' },
   ctaBtn:       { backgroundColor: Colors.yellow, borderRadius: Radius.lg, padding: Spacing[4], alignItems: 'center', shadowColor: 'rgba(255,193,7,0.4)', shadowOffset: { width: 0, height: 6 }, shadowRadius: 18, shadowOpacity: 1 },

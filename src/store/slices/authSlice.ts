@@ -36,6 +36,12 @@ import { getCachedOrFreshGeoCoords, getClientGeoCoords } from '../../utils/getCl
 /** Same wording as a bad-credentials failure so restricted roles are not tipped off. */
 const MOBILE_LOGIN_BLOCKED_MESSAGE = 'Username and password is invalid';
 
+/**
+ * Exact web wording — LoginScreen matches on this string to swap the generic
+ * error for the "Verify now" prompt, so do not reword it in only one place.
+ */
+export const ACCOUNT_NOT_VERIFIED_MESSAGE = 'Your account is not verified.';
+
 type SessionUser = Omit<AuthUser, 'accessToken'>;
 
 interface SignInResult {
@@ -160,6 +166,15 @@ export const signIn = createAsyncThunk<
       await SecureStorage.prepareForSignIn();
       invalidateApiSession();
       return rejectWithValue(MOBILE_LOGIN_BLOCKED_MESSAGE);
+    }
+
+    // Web parity: an account whose mobile has not passed OTP KYC must not get a
+    // session. Checked after the role gate so blocked roles learn nothing, and
+    // before persistSession so no token or restorable flag is left on the device.
+    if (!data.mobileVerified) {
+      await SecureStorage.prepareForSignIn();
+      invalidateApiSession();
+      return rejectWithValue(ACCOUNT_NOT_VERIFIED_MESSAGE);
     }
 
     const sessionUser = buildSessionUser(data);

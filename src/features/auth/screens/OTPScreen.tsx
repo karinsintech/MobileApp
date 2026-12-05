@@ -1,68 +1,111 @@
+/**
+ * Mobile verification (KYC) screen — reached from Login's "Verify now" prompt
+ * when sign-in reports an unverified account. Mirrors the web /otp-verify flow:
+ * confirm the registered number → send OTP → enter OTP → back to Login.
+ *
+ * Talks to the public /auth/sendOtp and /auth/otpVerify routes; no session exists
+ * at this point because the sign-in thunk refuses to persist unverified accounts.
+ */
+
 import React, { useState, useRef, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  KeyboardAvoidingView, Platform, ActivityIndicator,
+  KeyboardAvoidingView, Platform, ActivityIndicator, Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { authApi } from '../../../services/api/authApi';
+import { getApiErrorMessage } from '../../../services/api/client';
 import { LiquidBackground, GlassCard } from '../../../components';
 import { Colors, FontSize, Spacing, Radius } from '../../../theme';
 import type { AuthScreenProps } from '../../../navigation/types';
 
 type Props = AuthScreenProps<'OTPVerify'>;
-const OTP_LENGTH = 6;
+
+// Backend verifyOtpSchema accepts exactly 4 digits — a longer code is rejected.
+const OTP_LENGTH = 4;
+// Matches the web resend lockout; the server also rate-limits sendOtp per mobile/IP.
 const RESEND_SECONDS = 60;
 
 export default function OTPScreen({ navigation, route }: Props) {
   const insets = useSafeAreaInsets();
   const { mobileNo } = route.params;
-  const [otp, setOtp]           = useState<string[]>(Array(OTP_LENGTH).fill(''));
-  const [countdown, setCountdown] = useState(RESEND_SECONDS);
+
+  // 'send' = confirm number and request OTP; 'verify' = enter the code.
+  const [step, setStep] = useState<'send' | 'verify'>('send');
+  const [otp, setOtp] = useState<string[]>(Array(OTP_LENGTH).fill(''));
+  const [countdown, setCountdown] = useState(0);
   const [isLoading, setLoading] = useState(false);
-  const [error, setError]       = useState('');
+  const [error, setError] = useState('');
   const inputRefs = useRef<(TextInput | null)[]>([]);
 
+  // Tick only while a resend lockout is active so an idle screen holds no timer.
   useEffect(() => {
-    const timer = setInterval(() => {
-      setCountdown((c) => (c > 0 ? c - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
+    if (countdown <= 0) return undefined;
+    const timer = setTimeout(() => setCountdown((c) => c - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [countdown]);
 
-  const handleChange = (text: string, index: number) => {
-    const newOtp = [...otp];
-    newOtp[index] = text.slice(-1);
-    setOtp(newOtp);
-    if (text && index < OTP_LENGTH - 1) inputRefs.current[index + 1]?.focus();
-    if (!text && index > 0) inputRefs.current[index - 1]?.focus();
-  };
-
-  const handleVerify = async () => {
-    const code = otp.join('');
-    if (code.length < OTP_LENGTH) { setError('Enter all 6 digits.'); return; }
+  const handleSendOtp = async () => {
+    if (!mobileNo) {
+      setError('Mobile number is missing');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
-      await authApi.verifyOTP({ mobileNo, otp: code });
-      navigation.replace('Login');
-    } catch (err: any) {
-      setError(err?.message ?? 'Invalid OTP. Please try again.');
+      await authApi.sendOTP(mobileNo);
+      // Fresh code invalidates whatever was typed against the previous one.
+      setOtp(Array(OTP_LENGTH).fill(''));
+      setStep('verify');
+      setCountdown(RESEND_SECONDS);
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to send OTP. Please try again.'));
     } finally {
       setLoading(false);
     }
   };
 
-  const handleResend = async () => {
-    if (countdown > 0) return;
-    try {
-      await authApi.sendOTP(mobileNo);
-      setCountdown(RESEND_SECONDS);
-      setOtp(Array(OTP_LENGTH).fill(''));
-      inputRefs.current[0]?.focus();
-    } catch { /* silent */ }
+  const handleChange = (text: string, index: number) => {
+    const digits = text.replace(/\D/g, '');
+    const nextOtp = [...otp];
+
+    // SMS autofill / paste delivers the whole code in one box — spread it out.
+    // Only a full-length value counts: a 2-char value is just typing over a
+    // filled box, where the newest digit must win.
+    if (digits.length === OTP_LENGTH) {
+      setOtp(digits.split(''));
+      inputRefs.current[OTP_LENGTH - 1]?.focus();
+      return;
+    }
+
+    const digit = digits.slice(-1);
+    nextOtp[index] = digit;
+    setOtp(nextOtp);
+    // Auto-advance on entry, step back on delete so the code can be edited quickly.
+    if (digit && index < OTP_LENGTH - 1) inputRefs.current[index + 1]?.focus();
+    if (!digit && index > 0) inputRefs.current[index - 1]?.focus();
   };
 
-  const masked = mobileNo.replace(/(\d{2})\d{5}(\d{3})/, '$1XXXXX$2');
+  const handleVerify = async () => {
+    const code = otp.join('');
+    if (code.length < OTP_LENGTH) {
+      setError(`Enter all ${OTP_LENGTH} digits.`);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      await authApi.verifyOTP({ mobileNo, otp: code });
+      // Verification does not sign the user in — send them back to authenticate
+      // with their existing password, which now passes the mobileVerified gate.
+      Alert.alert('Mobile verified', 'OTP verified successfully. Sign in to continue.');
+      navigation.replace('Login');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'OTP verification failed. Please try again.'));
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
     <LiquidBackground>
@@ -72,44 +115,80 @@ export default function OTPScreen({ navigation, route }: Props) {
             <Text style={styles.backArrow}>←</Text>
           </TouchableOpacity>
 
-          <Text style={styles.title}>Verify Your{'\n'}Mobile Number</Text>
+          <Text style={styles.title}>Verify Your{'\n'}Account</Text>
           <Text style={styles.subtitle}>
-            We sent a 6-digit code to{'\n'}
-            <Text style={styles.mobileNo}>+91 {masked}</Text>
+            Please verify your account to access the fleet dashboard.
           </Text>
 
-          {/* OTP boxes */}
-          <View style={styles.otpRow}>
-            {otp.map((digit, i) => (
-              <TextInput
-                key={i}
-                ref={(ref) => { inputRefs.current[i] = ref; }}
-                style={[styles.otpBox, digit ? styles.otpBoxFilled : null, i === otp.findIndex((d) => !d) && styles.otpBoxActive]}
-                value={digit}
-                onChangeText={(t) => handleChange(t, i)}
-                keyboardType="number-pad"
-                maxLength={1}
-                selectTextOnFocus
-              />
-            ))}
-          </View>
+          {step === 'send' ? (
+            <>
+              {/* Read-only on purpose: OTP must go to the number registered on the account. */}
+              <Text style={styles.label}>Registered Mobile Number</Text>
+              <View style={styles.readOnlyField}>
+                <Text style={styles.readOnlyText}>+91 {mobileNo}</Text>
+              </View>
 
-          {error ? <Text style={styles.error}>{error}</Text> : null}
+              {error ? <Text style={styles.error}>{error}</Text> : null}
 
-          {/* Timer / Resend */}
-          <View style={styles.timerRow}>
-            {countdown > 0 ? (
-              <Text style={styles.timer}>Resend in <Text style={styles.timerBold}>0:{String(countdown).padStart(2, '0')}</Text></Text>
-            ) : (
-              <TouchableOpacity onPress={handleResend}>
-                <Text style={styles.resend}>Resend OTP</Text>
+              <TouchableOpacity
+                style={[styles.cta, isLoading && { opacity: 0.6 }]}
+                onPress={handleSendOtp}
+                disabled={isLoading}
+              >
+                {isLoading
+                  ? <ActivityIndicator color={Colors.navy} />
+                  : <Text style={styles.ctaText}>Send OTP →</Text>}
               </TouchableOpacity>
-            )}
-          </View>
+            </>
+          ) : (
+            <>
+              <Text style={styles.label}>
+                Enter the {OTP_LENGTH}-digit code sent to <Text style={styles.mobileNo}>+91 {mobileNo}</Text>
+              </Text>
 
-          <TouchableOpacity style={[styles.cta, isLoading && { opacity: 0.6 }]} onPress={handleVerify} disabled={isLoading}>
-            {isLoading ? <ActivityIndicator color={Colors.navy} /> : <Text style={styles.ctaText}>Verify & Continue →</Text>}
-          </TouchableOpacity>
+              {/* OTP boxes */}
+              <View style={styles.otpRow}>
+                {otp.map((digit, i) => (
+                  <TextInput
+                    key={i}
+                    ref={(ref) => { inputRefs.current[i] = ref; }}
+                    style={[styles.otpBox, digit ? styles.otpBoxFilled : null, i === otp.findIndex((d) => !d) && styles.otpBoxActive]}
+                    value={digit}
+                    onChangeText={(t) => handleChange(t, i)}
+                    keyboardType="number-pad"
+                    // Autofill may write the full code into one box; handleChange splits it.
+                    maxLength={OTP_LENGTH}
+                    textContentType="oneTimeCode"
+                    autoFocus={i === 0}
+                    selectTextOnFocus
+                  />
+                ))}
+              </View>
+
+              {error ? <Text style={styles.error}>{error}</Text> : null}
+
+              {/* Timer / Resend */}
+              <View style={styles.timerRow}>
+                {countdown > 0 ? (
+                  <Text style={styles.timer}>Resend OTP in <Text style={styles.timerBold}>{countdown}s</Text></Text>
+                ) : (
+                  <TouchableOpacity onPress={handleSendOtp} disabled={isLoading}>
+                    <Text style={styles.resend}>Resend OTP</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              <TouchableOpacity
+                style={[styles.cta, isLoading && { opacity: 0.6 }]}
+                onPress={handleVerify}
+                disabled={isLoading}
+              >
+                {isLoading
+                  ? <ActivityIndicator color={Colors.navy} />
+                  : <Text style={styles.ctaText}>Verify OTP →</Text>}
+              </TouchableOpacity>
+            </>
+          )}
 
           <GlassCard style={styles.noteCard} variant="info">
             <Text style={styles.noteText}>Never share this OTP with anyone, including Karins support.</Text>
@@ -126,7 +205,10 @@ const styles = StyleSheet.create({
   backArrow:    { fontSize: 18, color: Colors.white },
   title:        { fontSize: FontSize['4xl'], fontWeight: '800', color: Colors.white, lineHeight: 38, marginBottom: Spacing[3] },
   subtitle:     { fontSize: FontSize.base, color: Colors.text.subtle, lineHeight: 22, marginBottom: Spacing[8] },
+  label:        { fontSize: FontSize.base, color: Colors.text.subtle, lineHeight: 22, marginBottom: Spacing[3] },
   mobileNo:     { color: Colors.text.secondary, fontWeight: '600' },
+  readOnlyField: { backgroundColor: Colors.glass.bg, borderWidth: 1.5, borderColor: Colors.glass.border, borderRadius: Radius.lg, padding: Spacing[4], marginBottom: Spacing[5], opacity: 0.8 },
+  readOnlyText: { fontSize: FontSize.base, color: Colors.text.secondary, fontWeight: '600' },
   otpRow:       { flexDirection: 'row', gap: 10, marginBottom: Spacing[3] },
   otpBox:       { flex: 1, height: 56, backgroundColor: Colors.glass.bg, borderWidth: 1.5, borderColor: Colors.glass.border, borderRadius: Radius.lg, textAlign: 'center', fontSize: FontSize['3xl'], fontWeight: '700', color: Colors.white },
   otpBoxFilled: { borderColor: Colors.glass.borderStrong },
