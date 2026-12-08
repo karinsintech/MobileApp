@@ -1,56 +1,102 @@
-import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import React, {
+  useState,
+  useCallback,
+  useEffect,
+  useRef,
+  useMemo,
+} from "react";
 import {
-  View, Text, FlatList, StyleSheet, TouchableOpacity,
-  TextInput, RefreshControl, ActivityIndicator, Alert, Modal, ScrollView,
-} from 'react-native';
-import { useNavigation, useRoute, useFocusEffect, type RouteProp } from '@react-navigation/native';
-import dayjs from 'dayjs';
-import { tollApi, type TollExportParams } from '../../../services/api/tollApi';
-import { getApiErrorMessage } from '../../../services/api/client';
-import { useAppSelector } from '../../../store';
+  View,
+  Text,
+  FlatList,
+  StyleSheet,
+  TouchableOpacity,
+  TextInput,
+  RefreshControl,
+  ActivityIndicator,
+  Alert,
+  Modal,
+  ScrollView,
+} from "react-native";
 import {
-  LiquidBackground, GlassCard, StatusPill,
-  SkeletonCard, EmptyState, ScreenHeader, ScrollableChipBar,
-} from '../../../components';
-import { Colors, FontSize, Spacing, Radius } from '../../../theme';
-import { formatINR, fmtDateTime } from '../../../utils/format';
-import { downloadBinaryFile } from '../../../utils/fileExport';
+  useNavigation,
+  useRoute,
+  useFocusEffect,
+  type RouteProp,
+} from "@react-navigation/native";
+import dayjs from "dayjs";
+import { tollApi, type TollExportParams } from "../../../services/api/tollApi";
+import { getApiErrorMessage } from "../../../services/api/client";
+import { useAppSelector } from "../../../store";
+import {
+  LiquidBackground,
+  GlassCard,
+  StatusPill,
+  SkeletonCard,
+  EmptyState,
+  ScreenHeader,
+  ScrollableChipBar,
+} from "../../../components";
+import { Colors, FontSize, Spacing, Radius } from "../../../theme";
+import { formatINR, fmtDateTime } from "../../../utils/format";
+import { downloadBinaryFile } from "../../../utils/fileExport";
 import {
   ReportExportDropdown,
   WebDownloadIcon,
-} from '../../reports/components/ReportExportMenu';
-import { resolveTollTxnBadge } from '../utils/tollTxnBadgeUtils';
-import TollDateRangeModal, { type TollCustomDateRange } from '../components/TollDateRangeModal';
-import { DEFAULT_TOLL_LIST_RANGE } from '../../dashboard/constants/dashboardDefaults';
-import type { TollTransactionDetail } from '../../../types/dashboard';
-import { requiresAdminContextPicker } from '../../../types/auth';
+} from "../../reports/components/ReportExportMenu";
+import { resolveTollTxnBadge } from "../utils/tollTxnBadgeUtils";
+import TollDateRangeModal, {
+  type TollCustomDateRange,
+} from "../components/TollDateRangeModal";
+// import { DEFAULT_TOLL_LIST_RANGE } from '../../dashboard/constants/dashboardDefaults';
+import type { TollTransactionDetail } from "../../../types/dashboard";
+import { requiresAdminContextPicker } from "../../../types/auth";
 import {
   TOLL_TXN_TYPE_OPTIONS,
   tollTxnTypeLabel,
   type TollTxnTypeValue,
-} from '../constants/tollTxnTypeFilters';
+} from "../constants/tollTxnTypeFilters";
 
-import type { TollStackParamList } from '../../../navigation/types';
+import type { TollStackParamList } from "../../../navigation/types";
 
-type PresetRange = 'today' | 'yesterday' | 'last7' | 'thisMonth' | 'lastMonth';
+type PresetRange = "today" | "yesterday" | "last7" | "thisMonth" | "lastMonth";
 
 type DateFilter =
-  | { mode: 'preset'; dateRange: PresetRange }
-  | { mode: 'custom'; fromDate: string; toDate: string };
+  | { mode: "none" }
+  | { mode: "preset"; dateRange: PresetRange }
+  | { mode: "custom"; fromDate: string; toDate: string };
 
-const PRESET_PERIODS: { label: string; value: PresetRange }[] = [
-  { label: 'Today',      value: 'today'     },
-  { label: 'Yesterday',  value: 'yesterday' },
-  { label: 'Last 7 Days',value: 'last7'     },
-  { label: 'This Month', value: 'thisMonth' },
-  { label: 'Last Month', value: 'lastMonth' },
+type DatePresetOption = {
+  label: string;
+  value: "none" | PresetRange;
+};
+
+const PRESET_PERIODS: DatePresetOption[] = [
+  { label: "Default", value: "none" },
+  { label: "Today", value: "today" },
+  { label: "Yesterday", value: "yesterday" },
+  { label: "Last 7 Days", value: "last7" },
+  { label: "This Month", value: "thisMonth" },
+  { label: "Last Month", value: "lastMonth" },
 ];
 
-type SearchType = 'vehicleNo' | 'locationName' | 'rrn';
-const SEARCH_TYPES: { label: string; value: SearchType; placeholder: string }[] = [
-  { label: 'Vehicle', value: 'vehicleNo',    placeholder: 'Vehicle no. e.g. DD03T9538' },
-  { label: 'Plaza',   value: 'locationName', placeholder: 'Plaza name e.g. TALMOD TOLL PLAZA' },
-  { label: 'RRN',     value: 'rrn',          placeholder: 'RRN e.g. 01000C29931869…' },
+type SearchType = "vehicleNo" | "locationName" | "rrn";
+const SEARCH_TYPES: {
+  label: string;
+  value: SearchType;
+  placeholder: string;
+}[] = [
+  {
+    label: "Vehicle",
+    value: "vehicleNo",
+    placeholder: "Vehicle no. e.g. DD03T9538",
+  },
+  {
+    label: "Plaza",
+    value: "locationName",
+    placeholder: "Plaza name e.g. TALMOD TOLL PLAZA",
+  },
+  { label: "RRN", value: "rrn", placeholder: "RRN e.g. 01000C29931869…" },
 ];
 
 const PAGE_SIZE = 100;
@@ -60,9 +106,9 @@ const SEARCH_DEBOUNCE_MS = 350;
 /** Normalize the typed term for the active filter so matching stays consistent. */
 function normalizeSearchTerm(raw: string, searchType: SearchType): string {
   const trimmed = raw.trim();
-  if (!trimmed) return '';
+  if (!trimmed) return "";
   // Vehicle + plaza ledgers are stored uppercased; RRN compared case-insensitively.
-  if (searchType === 'rrn') return trimmed.toUpperCase();
+  if (searchType === "rrn") return trimmed.toUpperCase();
   return trimmed.toUpperCase();
 }
 
@@ -72,17 +118,17 @@ function buildListParams(
   search: string,
   pageNo: number,
   vehicleScoped = false,
-  txnType: TollTxnTypeValue = '',
+  txnType: TollTxnTypeValue = "",
   customerId?: number,
 ): Record<string, string | number | boolean | undefined> {
   const term = normalizeSearchTerm(search, searchType);
+
   const typeParam = txnType ? { txnType } : {};
   const customerParam = customerId ? { customerId } : {};
-  // Server-side Vehicle / Plaza / RRN filter — avoids paging the full ledger locally.
   const searchParam = term ? { [searchType]: term } : {};
 
-  // Web drill-down from Vehicles: vehicleNo + showAllTxn (no dateRange cap).
-  if (vehicleScoped && searchType === 'vehicleNo' && term) {
+  // Vehicle detail drill-down: fetch all transactions for that vehicle.
+  if (vehicleScoped && searchType === "vehicleNo" && term) {
     return {
       showAllTxn: true,
       vehicleNo: term,
@@ -93,9 +139,8 @@ function buildListParams(
     };
   }
 
-  if (dateFilter.mode === 'custom') {
-    // Web TollTxnReportHeader: only fromDate+toDate (YYYY-MM-DD HH:mm).
-    // Backend resolveTollHistorySources then reads live and/or archive tables.
+  // Custom date range.
+  if (dateFilter.mode === "custom") {
     return {
       fromDate: dateFilter.fromDate,
       toDate: dateFilter.toDate,
@@ -107,6 +152,31 @@ function buildListParams(
     };
   }
 
+  // Vehicle search without a date filter:
+  // Match the web condition by requesting showAllTxn.
+  if (dateFilter.mode === "none" && searchType === "vehicleNo" && term) {
+    return {
+      showAllTxn: true,
+      vehicleNo: term,
+      ...typeParam,
+      ...customerParam,
+      pageNo,
+      pageSize: PAGE_SIZE,
+    };
+  }
+
+  // No date filter: allow the backend to apply its default behaviour.
+  if (dateFilter.mode === "none") {
+    return {
+      ...searchParam,
+      ...typeParam,
+      ...customerParam,
+      pageNo,
+      pageSize: PAGE_SIZE,
+    };
+  }
+
+  // Preset date filter.
   return {
     dateRange: dateFilter.dateRange,
     ...searchParam,
@@ -122,61 +192,82 @@ function buildExportParams(
   searchType: SearchType,
   search: string,
   vehicleScoped = false,
-  txnType: TollTxnTypeValue = '',
+  txnType: TollTxnTypeValue = "",
   customerId?: number,
 ): TollExportParams {
-  const base = buildListParams(dateFilter, searchType, search, 1, vehicleScoped, txnType, customerId);
-  const exportParams = {...base};
+  const base = buildListParams(
+    dateFilter,
+    searchType,
+    search,
+    1,
+    vehicleScoped,
+    txnType,
+    customerId,
+  );
+
+  const exportParams = { ...base };
+
   delete exportParams.pageNo;
   delete exportParams.pageSize;
 
-  // Vehicle drill-down list omits dates (showAllTxn). Export endpoints still
-  // accept the active UI range — attach it when missing so the file is scoped.
-  if (!exportParams.dateRange && !(exportParams.fromDate && exportParams.toDate)) {
-    if (dateFilter.mode === 'custom') {
-      exportParams.fromDate = dateFilter.fromDate;
-      exportParams.toDate = dateFilter.toDate;
-    } else {
-      exportParams.dateRange = dateFilter.dateRange;
-    }
+  // Preserve the active date filter for export.
+  if (dateFilter.mode === "custom") {
+    exportParams.fromDate = dateFilter.fromDate;
+    exportParams.toDate = dateFilter.toDate;
+  } else if (dateFilter.mode === "preset") {
+    exportParams.dateRange = dateFilter.dateRange;
   }
+
+  // If mode is 'none', don't send dateRange or fromDate/toDate.
 
   return exportParams as TollExportParams;
 }
 
 export default function TollTransactionsScreen() {
   const nav = useNavigation<any>();
-  const route = useRoute<RouteProp<TollStackParamList, 'TollList'>>();
+  const route = useRoute<RouteProp<TollStackParamList, "TollList">>();
   const { user, dashboardContext } = useAppSelector((s) => s.auth);
-  const customerId = dashboardContext?.customerId ?? user?.defaultCustomerId ?? undefined;
+  const customerId =
+    dashboardContext?.customerId ?? user?.defaultCustomerId ?? undefined;
   // Admin-style roles must pass customerId or the ledger returns a truncated portfolio slice.
-  const scopedCustomerId = requiresAdminContextPicker(user?.roleKey) ? customerId : undefined;
+  const scopedCustomerId = requiresAdminContextPicker(user?.roleKey)
+    ? customerId
+    : undefined;
 
   const initialRange = route.params?.initialDateRange;
-  const initialVehicleNo = route.params?.initialVehicleNo?.trim().toUpperCase() ?? '';
-  const initialRrn = route.params?.initialRrn?.trim() ?? '';
+  const initialVehicleNo =
+    route.params?.initialVehicleNo?.trim().toUpperCase() ?? "";
+  const initialRrn = route.params?.initialRrn?.trim() ?? "";
 
-  const [dateFilter, setDateFilter] = useState<DateFilter>(() => (
+  const [dateFilter, setDateFilter] = useState<DateFilter>(() =>
     initialRange
-      ? { mode: 'preset', dateRange: initialRange }
-      : { mode: 'preset', dateRange: DEFAULT_TOLL_LIST_RANGE }
-  ));
-  const [customRange, setCustomRange] = useState<TollCustomDateRange | null>(null);
+      ? { mode: "preset", dateRange: initialRange }
+      : { mode: "none" },
+  );
+  const [customRange, setCustomRange] = useState<TollCustomDateRange | null>(
+    null,
+  );
   const [showDateModal, setShowDateModal] = useState(false);
-  const [searchInput, setSearchInput] = useState(initialRrn || initialVehicleNo);
+  const [searchInput, setSearchInput] = useState(
+    initialRrn || initialVehicleNo,
+  );
   const [search, setSearch] = useState(initialRrn || initialVehicleNo);
-  const [searchType, setSearchType] = useState<SearchType>(initialRrn ? 'rrn' : 'vehicleNo');
-  const [txnType, setTxnType] = useState<TollTxnTypeValue>('');
+  const [searchType, setSearchType] = useState<SearchType>(
+    initialRrn ? "rrn" : "vehicleNo",
+  );
+  const [txnType, setTxnType] = useState<TollTxnTypeValue>("");
   const [txnTypeOpen, setTxnTypeOpen] = useState(false);
   // When opened from Vehicle detail, fetch all txns for that vehicle (web parity).
-  const [vehicleScoped, setVehicleScoped] = useState(Boolean(initialVehicleNo && !initialRrn));
+  const [vehicleScoped, setVehicleScoped] = useState(
+    Boolean(initialVehicleNo && !initialRrn),
+  );
   const [txns, setTxns] = useState<TollTransactionDetail[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [exporting, setExporting] = useState<'excel' | 'pdf' | null>(null);
+  const [exporting, setExporting] = useState<"excel" | "pdf" | null>(null);
   const [showExportMenu, setShowExportMenu] = useState(false);
 
   const reqIdRef = useRef(0);
@@ -185,93 +276,103 @@ export default function TollTransactionsScreen() {
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const customRangeLabel = useMemo(() => {
-    if (dateFilter.mode !== 'custom') return null;
-    // Slice YYYY-MM-DD so the chip stays correct even if time suffix is present.
-    const from = dayjs(dateFilter.fromDate.slice(0, 10)).format('DD MMM YYYY');
-    const to = dayjs(dateFilter.toDate.slice(0, 10)).format('DD MMM YYYY');
+    if (dateFilter.mode !== "custom") return null;
+
+    const from = dayjs(dateFilter.fromDate.slice(0, 10)).format("DD MMM YYYY");
+    const to = dayjs(dateFilter.toDate.slice(0, 10)).format("DD MMM YYYY");
+
     return `${from} – ${to}`;
   }, [dateFilter]);
 
-  const fetchData = useCallback(async (pg = 1, isRefresh = false) => {
-    // Page>1 must not stack; page 1 always wins and cancels older requests via reqId.
-    if (pg > 1 && inFlightRef.current) return;
+  const fetchData = useCallback(
+    async (pg = 1, isRefresh = false) => {
+      // Page>1 must not stack; page 1 always wins and cancels older requests via reqId.
+      if (pg > 1 && inFlightRef.current) return;
 
-    if (pg === 1) { isRefresh ? setRefreshing(true) : setLoading(true); }
-    else setLoadingMore(true);
-
-    inFlightRef.current = true;
-    // Invalidate in-flight pages so a newer search/filter never appends onto stale rows.
-    const reqId = ++reqIdRef.current;
-
-    try {
-      const listParams = buildListParams(
-        dateFilter,
-        searchType,
-        search,
-        pg,
-        vehicleScoped,
-        txnType,
-        scopedCustomerId,
-      );
-      if (__DEV__) {
-        // Confirm custom from/to reach the wire — archive history depends on both.
-        console.log('[TollList] getTransactions', listParams);
-      }
-      const { data } = await tollApi.getTransactions(listParams as any);
-
-      if (reqId !== reqIdRef.current) return;
-
-      const mapped: TollTransactionDetail[] = (data.rows ?? []).map((row) => ({
-        id: row.id,
-        vehicleNo: row.vehicle?.vehicleNo ?? '',
-        tollPlaza: row.locationName,
-        direction: row.direction,
-        txnDateTime: row.txnDateTime,
-        txnAmount: Number(row.txnAmount) || 0,
-        balance: Number(row.balance) || 0,
-        rrn: row.rrn,
-        txnType: row.txnType,
-        kitNumber: row.kitNumber,
-        txnReaderTime: row.txnReaderTime,
-        txnRefNo: row.txnRefNo,
-        tollId: row.tollId,
-        lane: row.lan,
-        locationLat: row.locationLat,
-        locationLng: row.locationLang,
-        externalTxnId: row.externalTxnId,
-        barcode: row.barcode,
-        customerName: row.customer?.firstName,
-        yapEntityId: row.customer?.yapEntityId,
-        vehicleProfileId: row.vehicle?.profileId,
-      }));
-
-      // Page 1 replaces the list; later pages append under the same search filters.
-      if (pg === 1) setTxns(mapped);
-      else setTxns((prev) => [...prev, ...mapped]);
-      // Prefer API total so the summary matches the filtered result set, not loaded rows.
-      setTotal(typeof data.count === 'number' ? data.count : mapped.length);
-      setPage(pg);
-    } catch (err: unknown) {
-      if (reqId !== reqIdRef.current) return;
-      // Do not leave a previous period's rows under a new Custom chip.
       if (pg === 1) {
-        setTxns([]);
-        setTotal(0);
-        Alert.alert(
-          'Could not load transactions',
-          getApiErrorMessage(err, 'Request failed. Try a shorter date range.'),
+        isRefresh ? setRefreshing(true) : setLoading(true);
+      } else setLoadingMore(true);
+
+      inFlightRef.current = true;
+      // Invalidate in-flight pages so a newer search/filter never appends onto stale rows.
+      const reqId = ++reqIdRef.current;
+
+      try {
+        const listParams = buildListParams(
+          dateFilter,
+          searchType,
+          search,
+          pg,
+          vehicleScoped,
+          txnType,
+          scopedCustomerId,
         );
+        if (__DEV__) {
+          // Confirm custom from/to reach the wire — archive history depends on both.
+          console.log("[TollList] getTransactions", listParams);
+        }
+        const { data } = await tollApi.getTransactions(listParams as any);
+
+        if (reqId !== reqIdRef.current) return;
+
+        const mapped: TollTransactionDetail[] = (data.rows ?? []).map(
+          (row) => ({
+            id: row.id,
+            vehicleNo: row.vehicle?.vehicleNo ?? "",
+            tollPlaza: row.locationName,
+            direction: row.direction,
+            txnDateTime: row.txnDateTime,
+            txnAmount: Number(row.txnAmount) || 0,
+            balance: Number(row.balance) || 0,
+            rrn: row.rrn,
+            txnType: row.txnType,
+            kitNumber: row.kitNumber,
+            txnReaderTime: row.txnReaderTime,
+            txnRefNo: row.txnRefNo,
+            tollId: row.tollId,
+            lane: row.lan,
+            locationLat: row.locationLat,
+            locationLng: row.locationLang,
+            externalTxnId: row.externalTxnId,
+            barcode: row.barcode,
+            customerName: row.customer?.firstName,
+            yapEntityId: row.customer?.yapEntityId,
+            vehicleProfileId: row.vehicle?.profileId,
+          }),
+        );
+
+        // Page 1 replaces the list; later pages append under the same search filters.
+        if (pg === 1) setTxns(mapped);
+        else setTxns((prev) => [...prev, ...mapped]);
+        // Prefer API total so the summary matches the filtered result set, not loaded rows.
+        setTotal(typeof data.count === "number" ? data.count : mapped.length);
+        setPage(pg);
+      } catch (err: unknown) {
+        if (reqId !== reqIdRef.current) return;
+        // Do not leave a previous period's rows under a new Custom chip.
+        if (pg === 1) {
+          setTxns([]);
+          setTotal(0);
+          Alert.alert(
+            "Could not load transactions",
+            getApiErrorMessage(
+              err,
+              "Request failed. Try a shorter date range.",
+            ),
+          );
+        }
+      } finally {
+        if (reqId === reqIdRef.current) {
+          inFlightRef.current = false;
+          setLoading(false);
+          setRefreshing(false);
+          setLoadingMore(false);
+        }
       }
-    } finally {
-      if (reqId === reqIdRef.current) {
-        inFlightRef.current = false;
-        setLoading(false);
-        setRefreshing(false);
-        setLoadingMore(false);
-      }
-    }
-  // search + searchType must re-fetch so Vehicle/Plaza/RRN hit the ledger API.
-  }, [dateFilter, search, searchType, txnType, scopedCustomerId, vehicleScoped]);
+      // search + searchType must re-fetch so Vehicle/Plaza/RRN hit the ledger API.
+    },
+    [dateFilter, search, searchType, txnType, scopedCustomerId, vehicleScoped],
+  );
 
   // Re-apply drill-down filters when navigating from Vehicle 360 / Vehicle detail.
   useFocusEffect(
@@ -279,8 +380,8 @@ export default function TollTransactionsScreen() {
       const rrn = route.params?.initialRrn?.trim();
       if (rrn) {
         setSearchInput(rrn);
-        setSearch(normalizeSearchTerm(rrn, 'rrn'));
-        setSearchType('rrn');
+        setSearch(normalizeSearchTerm(rrn, "rrn"));
+        setSearchType("rrn");
         setVehicleScoped(false);
         nav.setParams({ initialRrn: undefined, initialVehicleNo: undefined });
         return;
@@ -290,13 +391,15 @@ export default function TollTransactionsScreen() {
       if (!vehicleNo) return;
       setSearchInput(vehicleNo);
       setSearch(vehicleNo);
-      setSearchType('vehicleNo');
+      setSearchType("vehicleNo");
       setVehicleScoped(true);
       nav.setParams({ initialVehicleNo: undefined });
     }, [route.params?.initialRrn, route.params?.initialVehicleNo, nav]),
   );
 
-  useEffect(() => { fetchData(1); }, [fetchData]);
+  useEffect(() => {
+    fetchData(1);
+  }, [fetchData]);
 
   // Debounce Vehicle / Plaza / RRN typing — clear applies immediately, typed terms wait.
   useEffect(() => {
@@ -307,7 +410,7 @@ export default function TollTransactionsScreen() {
 
     const next = normalizeSearchTerm(searchInput, searchType);
     if (!next) {
-      setSearch((prev) => (prev === '' ? prev : ''));
+      setSearch((prev) => (prev === "" ? prev : ""));
       return;
     }
 
@@ -338,8 +441,8 @@ export default function TollTransactionsScreen() {
     }
     // Reset term when switching Vehicle/Plaza/RRN so the next query uses one key only.
     setVehicleScoped(false);
-    setSearchInput('');
-    setSearch('');
+    setSearchInput("");
+    setSearch("");
     setSearchType(nextType);
   };
 
@@ -354,25 +457,29 @@ export default function TollTransactionsScreen() {
       clearTimeout(searchDebounceRef.current);
       searchDebounceRef.current = null;
     }
+
     setVehicleScoped(false);
-    setSearchInput('');
-    setSearch('');
-    setSearchType('vehicleNo');
-    setTxnType('');
+    setSearchInput("");
+    setSearch("");
+    setSearchType("vehicleNo");
+    setTxnType("");
     setTxnTypeOpen(false);
     setCustomRange(null);
-    setDateFilter({ mode: 'preset', dateRange: DEFAULT_TOLL_LIST_RANGE });
+
+    // Reset to backend default behaviour, matching the web report.
+    setDateFilter({ mode: "none" });
   };
 
-  const handleExport = async (format: 'excel' | 'pdf') => {
+  const handleExport = async (format: "excel" | "pdf") => {
     // PDF must be scoped to a vehicle — location/RRN-only exports are Excel-only.
-    const vehicleTerm = searchType === 'vehicleNo'
-      ? normalizeSearchTerm(search, 'vehicleNo')
-      : '';
-    if (format === 'pdf' && !vehicleTerm) {
+    const vehicleTerm =
+      searchType === "vehicleNo"
+        ? normalizeSearchTerm(search, "vehicleNo")
+        : "";
+    if (format === "pdf" && !vehicleTerm) {
       Alert.alert(
-        'Vehicle required',
-        'Select a vehicle before exporting PDF. All-vehicle PDFs are too large for this report.',
+        "Vehicle required",
+        "Select a vehicle before exporting PDF. All-vehicle PDFs are too large for this report.",
       );
       return;
     }
@@ -389,21 +496,31 @@ export default function TollTransactionsScreen() {
     setShowExportMenu(false);
     setExporting(format);
     try {
-      const response = format === 'excel'
-        ? await tollApi.exportTransactionsExcel(exportParams)
-        : await tollApi.exportTransactionsPdf(exportParams);
+      const response =
+        format === "excel"
+          ? await tollApi.exportTransactionsExcel(exportParams)
+          : await tollApi.exportTransactionsPdf(exportParams);
 
-      const filename = format === 'excel' ? 'Toll_transactions.xlsx' : 'Toll_transactions.pdf';
-      const mimeType = format === 'excel'
-        ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        : 'application/pdf';
+      const filename =
+        format === "excel" ? "Toll_transactions.xlsx" : "Toll_transactions.pdf";
+      const mimeType =
+        format === "excel"
+          ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          : "application/pdf";
 
-      const location = await downloadBinaryFile(response.data, filename, mimeType);
-      Alert.alert('Download complete', `${filename} saved to ${location}.`);
+      const location = await downloadBinaryFile(
+        response.data,
+        filename,
+        mimeType,
+      );
+      Alert.alert("Download complete", `${filename} saved to ${location}.`);
     } catch (err: unknown) {
       Alert.alert(
-        'Export failed',
-        getApiErrorMessage(err, `Could not export ${format.toUpperCase()} file. Please try again.`),
+        "Export failed",
+        getApiErrorMessage(
+          err,
+          `Could not export ${format.toUpperCase()} file. Please try again.`,
+        ),
       );
     } finally {
       setExporting(null);
@@ -416,24 +533,36 @@ export default function TollTransactionsScreen() {
     return (
       <TouchableOpacity
         activeOpacity={0.8}
-        onPress={() => nav.navigate('TollDetail', { transaction: item })}
+        onPress={() => nav.navigate("TollDetail", { transaction: item })}
       >
         <GlassCard
-          variant={item.isDoubleDebit ? 'danger' : item.isSuspicious ? 'warning' : 'default'}
+          variant={
+            item.isDoubleDebit
+              ? "danger"
+              : item.isSuspicious
+                ? "warning"
+                : "default"
+          }
           style={styles.txnCard}
         >
           <View style={styles.txnTop}>
             <View style={styles.txnLeft}>
               <Text style={styles.vehicleNo}>{item.vehicleNo}</Text>
-              <Text style={styles.plaza} numberOfLines={1}>{item.tollPlaza}</Text>
-              <Text style={styles.rrn} selectable>RRN: {item.rrn}</Text>
+              <Text style={styles.plaza} numberOfLines={1}>
+                {item.tollPlaza}
+              </Text>
+              <Text style={styles.rrn} selectable>
+                RRN: {item.rrn}
+              </Text>
             </View>
             <View style={styles.txnRight}>
-              <Text style={[
-                styles.amount,
-                item.isDoubleDebit && { color: Colors.dangerLight },
-                item.isSuspicious  && { color: Colors.warningLight },
-              ]}>
+              <Text
+                style={[
+                  styles.amount,
+                  item.isDoubleDebit && { color: Colors.dangerLight },
+                  item.isSuspicious && { color: Colors.warningLight },
+                ]}
+              >
                 {formatINR(item.txnAmount)}
               </Text>
               <StatusPill label={badge.label} variant={badge.variant} small />
@@ -456,9 +585,12 @@ export default function TollTransactionsScreen() {
     <LiquidBackground>
       <ScreenHeader
         title="Toll Transactions"
-        rightElement={(
+        rightElement={
           <TouchableOpacity
-            style={[styles.downloadBtn, showExportMenu && styles.downloadBtnActive]}
+            style={[
+              styles.downloadBtn,
+              showExportMenu && styles.downloadBtnActive,
+            ]}
             onPress={() => setShowExportMenu((open) => !open)}
             activeOpacity={0.85}
             accessibilityRole="button"
@@ -466,7 +598,10 @@ export default function TollTransactionsScreen() {
             disabled={!!exporting}
           >
             {exporting ? (
-              <ActivityIndicator size="small" color={showExportMenu ? Colors.infoLight : Colors.blue} />
+              <ActivityIndicator
+                size="small"
+                color={showExportMenu ? Colors.infoLight : Colors.blue}
+              />
             ) : (
               <WebDownloadIcon
                 color={showExportMenu ? Colors.infoLight : Colors.blue}
@@ -474,67 +609,89 @@ export default function TollTransactionsScreen() {
               />
             )}
           </TouchableOpacity>
-        )}
+        }
       />
 
       <ReportExportDropdown
         showMenu={showExportMenu}
-        onExportExcel={() => handleExport('excel')}
-        onExportPdf={() => handleExport('pdf')}
+        onExportExcel={() => handleExport("excel")}
+        onExportPdf={() => handleExport("pdf")}
       />
 
       <View style={styles.filters}>
         <ScrollableChipBar
           data={PRESET_PERIODS}
           keyExtractor={(p) => p.value}
-          renderItem={({ item }) => (
-            <TouchableOpacity
-              style={[
-                styles.chip,
-                dateFilter.mode === 'preset' && dateFilter.dateRange === item.value && styles.chipActive,
-              ]}
-              onPress={() => {
-                setVehicleScoped(false);
-                setDateFilter({ mode: 'preset', dateRange: item.value });
-              }}
-            >
-              <Text style={[
-                styles.chipText,
-                dateFilter.mode === 'preset' && dateFilter.dateRange === item.value && styles.chipTextActive,
-              ]}>
-                {item.label}
-              </Text>
-            </TouchableOpacity>
-          )}
+          renderItem={({ item }) => {
+            const isActive =
+              item.value === "none"
+                ? dateFilter.mode === "none"
+                : dateFilter.mode === "preset" &&
+                  dateFilter.dateRange === item.value;
+
+            return (
+              <TouchableOpacity
+                style={[styles.chip, isActive && styles.chipActive]}
+                onPress={() => {
+                  setVehicleScoped(false);
+
+                  if (item.value === "none") {
+                    setDateFilter({ mode: "none" });
+                  } else {
+                    setDateFilter({
+                      mode: "preset",
+                      dateRange: item.value,
+                    });
+                  }
+                }}
+              >
+                <Text
+                  style={[styles.chipText, isActive && styles.chipTextActive]}
+                >
+                  {item.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          }}
           // Custom Range lives inline as the trailing chip so it aligns with the
           // Today/Yesterday presets instead of dropping to a separate row below.
-          ListFooterComponent={(
+          ListFooterComponent={
             <TouchableOpacity
               style={[
                 styles.chip,
                 styles.customChip,
-                dateFilter.mode === 'custom' && styles.chipActive,
+                dateFilter.mode === "custom" && styles.chipActive,
               ]}
               onPress={() => setShowDateModal(true)}
             >
-              <Text style={[
-                styles.chipText,
-                dateFilter.mode === 'custom' && styles.chipTextActive,
-              ]}>
-                {customRangeLabel ? `Custom: ${customRangeLabel}` : 'Custom Range'}
+              <Text
+                style={[
+                  styles.chipText,
+                  dateFilter.mode === "custom" && styles.chipTextActive,
+                ]}
+              >
+                {customRangeLabel
+                  ? `Custom: ${customRangeLabel}`
+                  : "Custom Range"}
               </Text>
             </TouchableOpacity>
-          )}
+          }
         />
 
         <TouchableOpacity
-          style={[styles.txnTypeSelect, Boolean(txnType) && styles.txnTypeSelectActive]}
+          style={[
+            styles.txnTypeSelect,
+            Boolean(txnType) && styles.txnTypeSelectActive,
+          ]}
           onPress={() => setTxnTypeOpen(true)}
           activeOpacity={0.85}
         >
           <Text style={styles.txnTypeSelectLabel}>Transaction Type</Text>
           <Text
-            style={[styles.txnTypeSelectValue, Boolean(txnType) && styles.txnTypeSelectValueActive]}
+            style={[
+              styles.txnTypeSelectValue,
+              Boolean(txnType) && styles.txnTypeSelectValueActive,
+            ]}
             numberOfLines={1}
           >
             {tollTxnTypeLabel(txnType)}
@@ -545,10 +702,18 @@ export default function TollTransactionsScreen() {
           {SEARCH_TYPES.map((t) => (
             <TouchableOpacity
               key={t.value}
-              style={[styles.typeChip, searchType === t.value && styles.typeChipActive]}
+              style={[
+                styles.typeChip,
+                searchType === t.value && styles.typeChipActive,
+              ]}
               onPress={() => handleSearchTypeChange(t.value)}
             >
-              <Text style={[styles.typeChipText, searchType === t.value && styles.typeChipTextActive]}>
+              <Text
+                style={[
+                  styles.typeChipText,
+                  searchType === t.value && styles.typeChipTextActive,
+                ]}
+              >
                 {t.label}
               </Text>
             </TouchableOpacity>
@@ -559,11 +724,13 @@ export default function TollTransactionsScreen() {
           <Text style={styles.searchIcon}>🔍</Text>
           <TextInput
             style={styles.searchInput}
-            placeholder={SEARCH_TYPES.find((t) => t.value === searchType)?.placeholder}
+            placeholder={
+              SEARCH_TYPES.find((t) => t.value === searchType)?.placeholder
+            }
             placeholderTextColor={Colors.text.subtle}
             value={searchInput}
             onChangeText={handleSearchChange}
-            autoCapitalize={searchType === 'rrn' ? 'none' : 'characters'}
+            autoCapitalize={searchType === "rrn" ? "none" : "characters"}
             autoCorrect={false}
             returnKeyType="search"
             onSubmitEditing={() => {
@@ -582,8 +749,8 @@ export default function TollTransactionsScreen() {
                   clearTimeout(searchDebounceRef.current);
                   searchDebounceRef.current = null;
                 }
-                setSearchInput('');
-                setSearch('');
+                setSearchInput("");
+                setSearch("");
                 setVehicleScoped(false);
               }}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -607,9 +774,9 @@ export default function TollTransactionsScreen() {
         {!loading && total > 0 && (
           <View style={styles.summaryBar}>
             <Text style={styles.summaryText}>
-              {normalizeSearchTerm(search, searchType) && !vehicleScoped
-                ? `${total.toLocaleString('en-IN')} matching`
-                : `${total.toLocaleString('en-IN')} transactions`}
+              {normalizeSearchTerm(search, searchType)
+                ? `${total.toLocaleString("en-IN")} matching`
+                : `${total.toLocaleString("en-IN")} transactions`}
             </Text>
           </View>
         )}
@@ -617,7 +784,9 @@ export default function TollTransactionsScreen() {
 
       {loading ? (
         <View style={styles.loadingContainer}>
-          {[1, 2, 3, 4].map((i) => <SkeletonCard key={i} style={styles.skeleton} />)}
+          {[1, 2, 3, 4].map((i) => (
+            <SkeletonCard key={i} style={styles.skeleton} />
+          ))}
         </View>
       ) : (
         <FlatList
@@ -626,20 +795,38 @@ export default function TollTransactionsScreen() {
           renderItem={renderItem}
           contentContainerStyle={styles.listContent}
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={() => fetchData(1, true)} tintColor={Colors.blue} />
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => fetchData(1, true)}
+              tintColor={Colors.blue}
+            />
           }
           onEndReached={() => {
             // Paginate the same server filter set — never auto-scan unfiltered pages.
-            if (!loading && !loadingMore && !refreshing && txns.length < total) {
+            if (
+              !loading &&
+              !loadingMore &&
+              !refreshing &&
+              txns.length < total
+            ) {
               fetchData(page + 1);
             }
           }}
           onEndReachedThreshold={0.3}
           ListEmptyComponent={
-            <EmptyState title="No transactions found" subtitle="Try changing the period or search term." icon="🚛" />
+            <EmptyState
+              title="No transactions found"
+              subtitle="Try changing the period or search term."
+              icon="🚛"
+            />
           }
           ListFooterComponent={
-            loadingMore ? <ActivityIndicator color={Colors.blue} style={{ marginVertical: 16 }} /> : null
+            loadingMore ? (
+              <ActivityIndicator
+                color={Colors.blue}
+                style={{ marginVertical: 16 }}
+              />
+            ) : null
           }
           showsVerticalScrollIndicator={false}
         />
@@ -652,7 +839,11 @@ export default function TollTransactionsScreen() {
         onApply={(range) => {
           setVehicleScoped(false);
           setCustomRange(range);
-          setDateFilter({ mode: 'custom', fromDate: range.fromDate, toDate: range.toDate });
+          setDateFilter({
+            mode: "custom",
+            fromDate: range.fromDate,
+            toDate: range.toDate,
+          });
         }}
       />
 
@@ -674,11 +865,16 @@ export default function TollTransactionsScreen() {
               <TouchableOpacity
                 style={styles.txnTypeOption}
                 onPress={() => {
-                  setTxnType('');
+                  setTxnType("");
                   setTxnTypeOpen(false);
                 }}
               >
-                <Text style={[styles.txnTypeOptionText, !txnType && styles.txnTypeOptionActive]}>
+                <Text
+                  style={[
+                    styles.txnTypeOptionText,
+                    !txnType && styles.txnTypeOptionActive,
+                  ]}
+                >
                   All transaction types
                 </Text>
               </TouchableOpacity>
@@ -717,10 +913,13 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.glass.bg,
     borderWidth: 1,
     borderColor: Colors.glass.border,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
-  downloadBtnActive: { backgroundColor: Colors.infoBg, borderColor: Colors.infoBorder },
+  downloadBtnActive: {
+    backgroundColor: Colors.infoBg,
+    borderColor: Colors.infoBorder,
+  },
   filters: { paddingHorizontal: Spacing[4], paddingTop: Spacing[1] },
   txnTypeSelect: {
     marginTop: 8,
@@ -738,22 +937,22 @@ const styles = StyleSheet.create({
   txnTypeSelectLabel: {
     fontSize: FontSize.xs,
     color: Colors.text.subtle,
-    fontWeight: '600',
+    fontWeight: "600",
     marginBottom: 2,
   },
   txnTypeSelectValue: {
     fontSize: FontSize.sm,
     color: Colors.text.secondary,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   txnTypeSelectValueActive: {
     color: Colors.infoLight,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   txnTypeBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 11, 31, 0.72)',
-    justifyContent: 'flex-end',
+    backgroundColor: "rgba(0, 11, 31, 0.72)",
+    justifyContent: "flex-end",
   },
   txnTypeSheet: {
     backgroundColor: Colors.bg.d2,
@@ -761,13 +960,13 @@ const styles = StyleSheet.create({
     borderTopRightRadius: Radius.lg,
     borderWidth: 1,
     borderColor: Colors.glass.border,
-    maxHeight: '55%',
+    maxHeight: "55%",
     paddingTop: Spacing[3],
     paddingBottom: Spacing[4],
   },
   txnTypeTitle: {
     fontSize: FontSize.lg,
-    fontWeight: '700',
+    fontWeight: "700",
     color: Colors.white,
     paddingHorizontal: Spacing[4],
     marginBottom: Spacing[2],
@@ -781,11 +980,11 @@ const styles = StyleSheet.create({
   txnTypeOptionText: {
     fontSize: FontSize.sm,
     color: Colors.text.secondary,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   txnTypeOptionActive: {
     color: Colors.infoLight,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   chip: {
     paddingHorizontal: 14,
@@ -799,25 +998,39 @@ const styles = StyleSheet.create({
   customChip: {
     marginLeft: 8,
   },
-  chipActive: { backgroundColor: Colors.infoBg, borderColor: Colors.infoBorder },
-  chipText: { fontSize: FontSize.sm, color: Colors.text.subtle, fontWeight: '500' },
-  chipTextActive: { color: Colors.infoLight, fontWeight: '700' },
-  searchTypeRow: { flexDirection: 'row', gap: 8, marginTop: 8 },
+  chipActive: {
+    backgroundColor: Colors.infoBg,
+    borderColor: Colors.infoBorder,
+  },
+  chipText: {
+    fontSize: FontSize.sm,
+    color: Colors.text.subtle,
+    fontWeight: "500",
+  },
+  chipTextActive: { color: Colors.infoLight, fontWeight: "700" },
+  searchTypeRow: { flexDirection: "row", gap: 8, marginTop: 8 },
   typeChip: {
     flex: 1,
-    alignItems: 'center',
+    alignItems: "center",
     paddingVertical: 7,
     backgroundColor: Colors.glass.bg,
     borderWidth: 1,
     borderColor: Colors.glass.borderStrong,
     borderRadius: Radius.md,
   },
-  typeChipActive: { backgroundColor: Colors.infoBg, borderColor: Colors.infoBorder },
-  typeChipText: { fontSize: FontSize.sm, color: Colors.text.subtle, fontWeight: '500' },
-  typeChipTextActive: { color: Colors.infoLight, fontWeight: '700' },
+  typeChipActive: {
+    backgroundColor: Colors.infoBg,
+    borderColor: Colors.infoBorder,
+  },
+  typeChipText: {
+    fontSize: FontSize.sm,
+    color: Colors.text.subtle,
+    fontWeight: "500",
+  },
+  typeChipTextActive: { color: Colors.infoLight, fontWeight: "700" },
   searchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
     backgroundColor: Colors.glass.bg,
     borderWidth: 1,
@@ -829,7 +1042,11 @@ const styles = StyleSheet.create({
   },
   searchIcon: { fontSize: 14 },
   searchInput: { flex: 1, fontSize: FontSize.base, color: Colors.white },
-  clearSearch: { fontSize: 14, color: Colors.text.subtle, paddingHorizontal: 4 },
+  clearSearch: {
+    fontSize: 14,
+    color: Colors.text.subtle,
+    paddingHorizontal: 4,
+  },
   clearBtn: {
     marginTop: 8,
     backgroundColor: Colors.glass.bg,
@@ -837,28 +1054,63 @@ const styles = StyleSheet.create({
     borderColor: Colors.glass.border,
     borderRadius: Radius.md,
     paddingVertical: 11,
-    alignItems: 'center',
+    alignItems: "center",
   },
   clearBtnText: {
     fontSize: FontSize.sm,
-    fontWeight: '600',
+    fontWeight: "600",
     color: Colors.text.secondary,
   },
   summaryBar: { marginTop: 6, marginBottom: 2 },
-  summaryText: { fontSize: FontSize.xs, color: Colors.text.subtle, fontWeight: '500' },
+  summaryText: {
+    fontSize: FontSize.xs,
+    color: Colors.text.subtle,
+    fontWeight: "500",
+  },
   loadingContainer: { padding: Spacing[4], gap: 8 },
   skeleton: { marginBottom: 2 },
-  listContent: { paddingHorizontal: Spacing[4], paddingTop: Spacing[2], gap: 8, paddingBottom: 32 },
+  listContent: {
+    paddingHorizontal: Spacing[4],
+    paddingTop: Spacing[2],
+    gap: 8,
+    paddingBottom: 32,
+  },
   txnCard: { padding: 13 },
-  txnTop: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
+  txnTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginBottom: 8,
+  },
   txnLeft: { flex: 1, gap: 2 },
-  txnRight: { alignItems: 'flex-end', gap: 4 },
-  vehicleNo: { fontSize: FontSize.base, fontWeight: '700', color: Colors.white, fontFamily: 'monospace' },
+  txnRight: { alignItems: "flex-end", gap: 4 },
+  vehicleNo: {
+    fontSize: FontSize.base,
+    fontWeight: "700",
+    color: Colors.white,
+    fontFamily: "monospace",
+  },
   plaza: { fontSize: FontSize.sm, color: Colors.text.secondary },
-  rrn: { fontSize: FontSize.xs, color: Colors.text.subtle, fontFamily: 'monospace' },
-  amount: { fontSize: FontSize.lg, fontWeight: '700', color: Colors.white },
-  txnBottom: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  rrn: {
+    fontSize: FontSize.xs,
+    color: Colors.text.subtle,
+    fontFamily: "monospace",
+  },
+  amount: { fontSize: FontSize.lg, fontWeight: "700", color: Colors.white },
+  txnBottom: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
   datetime: { fontSize: FontSize.xs, color: Colors.text.subtle },
-  claimBtn: { backgroundColor: Colors.yellow, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 },
-  claimBtnText: { fontSize: FontSize.sm, fontWeight: '700', color: Colors.navy },
+  claimBtn: {
+    backgroundColor: Colors.yellow,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  claimBtnText: {
+    fontSize: FontSize.sm,
+    fontWeight: "700",
+    color: Colors.navy,
+  },
 });

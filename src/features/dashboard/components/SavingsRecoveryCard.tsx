@@ -5,12 +5,13 @@
  */
 
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, useWindowDimensions } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { GlassCard } from '../../../components';
 import { Colors, Spacing, Radius } from '../../../theme';
 import { formatINR } from '../../../utils/format';
 import type { FySavingsSummary } from '../utils/fySavingsUtils';
 import { dashboardHeader, dashboardSubheading, dashboardContentFont, DASHBOARD_LIGHT_WHITE } from '../dashboardTypography';
+import { useColumnWidth } from '../../../theme';
 
 type SavingsRange = 'fy' | 'last';
 
@@ -102,7 +103,7 @@ function SavingsRecoveryCard({
   hasIncentiveProgram = false,
   onNavigate,
 }: SavingsRecoveryCardProps) {
-  const { width: screenWidth } = useWindowDimensions();
+  const screenWidth = useColumnWidth();
   const [range, setRange] = useState<SavingsRange>('fy');
   const isFy = range === 'fy';
 

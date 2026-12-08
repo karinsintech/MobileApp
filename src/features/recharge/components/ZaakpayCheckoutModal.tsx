@@ -8,7 +8,7 @@
  * return URL, so the recharge silently ends without a status screen.
  *
  * UPI apps (GPay / PhonePe / etc.) leave the process entirely. When the user
- * returns, AppState + check-txn-status polling finish the flow even if Zaakpay
+ * returns, AppState + verify-order reconciliation finish the flow even if Zaakpay
  * never redirects back into this WebView.
  */
 
@@ -25,7 +25,7 @@ import type {
   ShouldStartLoadRequest,
 } from 'react-native-webview/lib/WebViewTypes';
 import { Colors, FontSize, Spacing } from '../../../theme';
-import { walletApi } from '../../../services/api/walletApi';
+import { unwrapRechargeTxnStatus, walletApi } from '../../../services/api/walletApi';
 import type { RechargeStartedPayload } from '../types/rechargeTypes';
 import { parseRechargeReturnUrl } from '../utils/parseRechargeReturnUrl';
 
@@ -141,14 +141,15 @@ export default function ZaakpayCheckoutModal({
 
   /**
    * After UPI, Zaakpay may never redirect into this WebView — settle via the
-   * same check-txn-status API the status screen uses.
+   * payer-scoped verify-order API, then status is read by the status screen.
    */
   const pollTxnStatus = useCallback(async () => {
     if (completedRef.current || !resolvedOrderId || pollingRef.current) return;
 
     pollingRef.current = true;
     try {
-      const { data } = await walletApi.checkRechargeTxnStatus(resolvedOrderId);
+      const response = await walletApi.verifyRechargeTxnStatus(resolvedOrderId);
+      const data = unwrapRechargeTxnStatus(response?.data);
       if (completedRef.current) return;
 
       if (!isTerminalRechargeStatus(data?.rechargeStatus)) return;

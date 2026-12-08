@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, useWindowDimensions } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { GlassCard } from '../../../components';
 import { Colors, FontSize, Spacing, Radius } from '../../../theme';
 import type { ComplianceSummary, ComplianceItem } from '../../../types/dashboard';
@@ -16,6 +16,7 @@ import {
   buildRcListNavParams,
 } from '../../compliance/utils/complianceNavigationUtils';
 import { dashboardHeader, dashboardContentFont, DASHBOARD_LIGHT_WHITE } from '../dashboardTypography';
+import { useColumnWidth } from '../../../theme';
 
 const MAX_FONT_SCALE = 1.2;
 
@@ -221,7 +222,7 @@ function ComplianceCard({
   onViewAll,
   onCompliancePress,
 }: ComplianceCardProps) {
-  const { width: screenWidth } = useWindowDimensions();
+  const screenWidth = useColumnWidth();
   // Phones under ~400px need stacked header + flexible bars so labels/counts don't clip.
   const isNarrow = screenWidth < 400;
   const total = compliance?.totalAlerts ?? 0;

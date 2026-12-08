@@ -12,7 +12,7 @@ import {
   clearPinAttempts,
   recordPinFailure,
 } from './pinAttemptGuard';
-import { getCachedOrFreshGeoCoords } from '../../utils/getClientGeoCoords';
+import { getClientGeoCoords } from '../../utils/getClientGeoCoords';
 
 export type PinSignInResult =
   | { status: 'success'; sessionData: LoginResponse }
@@ -73,9 +73,10 @@ export async function signInWithPinLogin(
   }
 
   try {
-    // Prefer LoginScreen warm-up / MMKV — a cold GPS lock after the 4th digit
-    // made PIN submit feel frozen even when location was already available.
-    const geo = await getCachedOrFreshGeoCoords(8_000);
+    // Same resolver as password sign-in: fresh warm-up fix (<=2 min) first, then a
+    // live read. getCachedOrFreshGeoCoords returned ANY-age cache (even days old),
+    // so PIN logins were stamped with the previous session's location.
+    const geo = await getClientGeoCoords(8_000);
     if (!geo) {
       return {
         status: 'error',

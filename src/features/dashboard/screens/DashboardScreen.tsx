@@ -8,7 +8,7 @@
 
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
-  View, Text, ScrollView, StyleSheet, RefreshControl, TouchableOpacity,
+  View, Text, ScrollView, StyleSheet, RefreshControl, TouchableOpacity, useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -18,7 +18,7 @@ import { useAppSelector } from '../../../store';
 import {LiquidBackground, GlassCard, SkeletonCard} from '../../../components';
 import {BellIcon} from '../../../components/icons';
 import { useUnreadNotificationCount } from '../../notifications/hooks/useUnreadNotificationCount';
-import { Colors, FontFamily, FontSize, Spacing, Radius } from '../../../theme';
+import { Colors, FontFamily, FontSize, Spacing, Radius, MAX_CONTENT_WIDTH, ColumnWidthContext, useIsTablet } from '../../../theme';
 import {fmtDate} from '../../../utils/format';
 import type { DashboardSummary } from '../../../types/dashboard';
 import {dashboardBody, dashboardContentFont, dashboardHeader, dashboardSubheading, DASHBOARD_LIGHT_WHITE} from '../dashboardTypography';
@@ -66,6 +66,12 @@ const buildDashboardCacheKey = (
 
 export default function DashboardScreen() {
   const insets = useSafeAreaInsets();
+  const isTablet = useIsTablet();
+  const { width: winWidth } = useWindowDimensions();
+  const sidePad = isTablet ? Spacing[6] : Spacing[4];
+  const COL_GAP = Spacing[4];
+  const contentWidth = Math.min(winWidth, MAX_CONTENT_WIDTH);
+  const colWidth = (contentWidth - sidePad * 2 - COL_GAP) / 2;
   const nav = useNavigation<any>();
   const { user, dashboardContext } = useAppSelector((s) => s.auth);
 
@@ -264,7 +270,7 @@ export default function DashboardScreen() {
   return (
     <LiquidBackground variant="light">
       {/* Icons are absolutely pinned on the right so title/customer can never cover them */}
-      <View style={[styles.topBar, {paddingTop: insets.top + 8}]}>
+      <View style={[styles.topBar, {paddingTop: insets.top + 8, paddingHorizontal: sidePad}]}>
         <View style={styles.headerCopy}>
           {/* Same lockup as LoginScreen — compact for the top bar */}
           <View style={styles.brandRow}>
@@ -285,7 +291,7 @@ export default function DashboardScreen() {
           )}
         </View>
 
-        <View style={[styles.topRight, {top: insets.top + 8, bottom: Spacing[2]}]}>
+        <View style={[styles.topRight, {top: insets.top + 8, bottom: Spacing[2], right: sidePad}]}>
           <TouchableOpacity
             style={styles.iconBtn}
             accessibilityLabel="Notifications"
@@ -314,7 +320,7 @@ export default function DashboardScreen() {
 
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={styles.scroll}
+        contentContainerStyle={[styles.scroll, {paddingHorizontal: sidePad}]}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={Colors.blue} />
         }
@@ -347,6 +353,108 @@ export default function DashboardScreen() {
           </GlassCard>
         )}
 
+        {isTablet ? (
+          <>
+            <ColumnWidthContext.Provider value={colWidth}>
+              <View style={[styles.columns, {gap: COL_GAP}]}>
+                <View style={styles.column}>
+        {/* Hero — Fleet Health score card with shield + compliance strip. */}
+        {loading && !data ? (
+          <View style={styles.heroSkeleton}><SkeletonCard /></View>
+        ) : fi && data ? (
+          <>
+            <FleetHealthHeroCard
+              summary={data}
+              intelligence={fi}
+              onReviewActions={handleNavigateRCList}
+            />
+            <CriticalActionStrip
+              count={data.compliance?.totalAlerts ?? 0}
+              onPress={handleNavigateRCList}
+            />
+          </>
+        ) : null}
+
+        {/* Fleet status — active / inactive / hotlisted split */}
+        <FleetStatusCard
+          fleet={data?.fleet}
+          tollSpend={data?.tollSpend}
+          loading={loading && !data}
+          onPressActive={handleNavigateVehicleList}
+          onUtilColumnPress={handleNavigateTollWithRange}
+        />
+
+        {/* Toll spend — self-contained period bars (web keeps period in-card) */}
+        <TollSpendCard
+          tollSpend={data?.tollSpend}
+          loading={loading && !data}
+          onViewAll={handleNavigateTollList}
+        />
+
+        {/* Wallet balance — wallet's only home */}
+        <WalletBalanceCard
+          wallet={wallet}
+          loading={loading && !data}
+          onRecharge={handleNavigateWalletRecharge}
+        />
+
+
+
+                </View>
+                <View style={styles.column}>
+        {/* Savings & recovery */}
+        <SavingsRecoveryCard
+          fySavings={fySavings}
+          loading={loading && !data}
+          hasIncentiveProgram={hasIncentiveProgram}
+          onNavigate={handleNavigateSavings}
+        />
+
+        {/* VAHAN compliance — per-document expiry health (fleet.total like web). */}
+        <ComplianceCard
+          compliance={data?.compliance}
+          totalVehicles={data?.fleet?.total ?? 0}
+          onViewAll={handleNavigateRCList}
+          onCompliancePress={handleNavigateRCListFiltered}
+        />
+
+        {/* e-Challans — mirrors web ChallanSection (top vehicles + recent) */}
+        <ChallanCard
+          challans={data?.challans}
+          loading={loading && !data}
+          onPay={handleNavigateChallanList}
+          onFilter={handleNavigateChallanFiltered}
+        />
+
+        {/* Driver / Sarathi */}
+        <DriverSectionCard
+          drivers={data?.drivers}
+          onNavigate={handleNavigateDLList}
+        />
+
+
+        {/* Claims pipeline */}
+        <ClaimsCard
+          claims={data?.claims}
+          onViewAll={handleNavigateClaimsList}
+          onFilter={handleNavigateClaimsFiltered}
+        />
+
+
+                </View>
+              </View>
+            </ColumnWidthContext.Provider>
+        {/* <Text style={styles.sectionLabel}>KARINS SOLUTIONS</Text> */}
+        <KarinsSolutionsCard
+          fleetSize={data?.fleet?.total}
+          isGpsActive={data?.gpsActive}
+          onNavigate={handleNavigateTarget}
+        />
+
+
+          </>
+        ) : (
+          <>
         {/* Hero — Fleet Health score card with shield + compliance strip. */}
         {loading && !data ? (
           <View style={styles.heroSkeleton}><SkeletonCard /></View>
@@ -430,6 +538,10 @@ export default function DashboardScreen() {
           isGpsActive={data?.gpsActive}
           onNavigate={handleNavigateTarget}
         />
+
+
+          </>
+        )}
 
         {/* Announcements */}
         {(data?.announcements?.length ?? 0) > 0 && (
@@ -573,6 +685,8 @@ const styles = StyleSheet.create({
   },
   avatarText:      { fontSize: dashboardContentFont.base, fontWeight: '700', color: Colors.white },
   scroll: {paddingHorizontal: Spacing[4], paddingTop: Spacing[2], paddingBottom: Spacing[4]},
+  columns: {flexDirection: 'row', alignItems: 'flex-start'},
+  column: {flex: 1, minWidth: 0},
   errorCard:       { marginBottom: Spacing[3], flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   errorText:       { color: Colors.dangerLight, fontSize: dashboardContentFont.sm, flex: 1 },
   retryText:       { color: Colors.infoLight, fontSize: dashboardContentFont.sm, fontWeight: '600' },

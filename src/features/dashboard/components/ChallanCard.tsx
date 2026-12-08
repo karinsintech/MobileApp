@@ -5,7 +5,7 @@
  */
 
 import React, { useMemo, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, useWindowDimensions } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { GlassCard } from '../../../components';
 import { Colors, Spacing, Radius } from '../../../theme';
 import { formatINR, fmtDate } from '../../../utils/format';
@@ -20,6 +20,7 @@ import {
   dashboardContentFont,
   DASHBOARD_LIGHT_WHITE,
 } from '../dashboardTypography';
+import { useColumnWidth } from '../../../theme';
 
 type ChallanTab = 'top' | 'recent';
 
@@ -155,7 +156,7 @@ function RecentRow({
 
 function ChallanCard({ challans, loading = false, onPay, onFilter }: ChallanCardProps) {
   const [activeTab, setActiveTab] = useState<ChallanTab>('recent');
-  const { width: screenWidth } = useWindowDimensions();
+  const screenWidth = useColumnWidth();
   // Stack Pay below stats so pending amount never competes with the CTA for width.
   const isNarrow = screenWidth < 380;
 

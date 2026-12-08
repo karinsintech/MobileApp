@@ -291,9 +291,24 @@ export const signInWithBiometric = createAsyncThunk<
 
     SecureStorage.setSessionRestorable(true);
     markApiSessionActive();
-    void import('../../utils/getClientGeoCoords').then(({ warmClientGeoCoords }) => {
-      warmClientGeoCoords();
-    });
+
+    // Fresh location for this unlock — same mandatory-location rule as password / PIN.
+    const geo = await getClientGeoCoords(8_000);
+    if (!geo) {
+      SecureStorage.setBiometricSessionLocked(true);
+      SecureStorage.clearMemoryAccessToken();
+      invalidateApiSession();
+      return rejectWithValue(
+        'Location is required to sign in. Please allow location access and turn on Location services.',
+      );
+    }
+    // Best-effort: a failed audit call must not block an otherwise valid unlock.
+    try {
+      const deviceId = await resolveLogoutDeviceId();
+      await authApi.biometricLoginAudit({ deviceId, ...geo });
+    } catch {
+      // ignore
+    }
 
     // Same instant eligibility coerce as cold restore — no password re-entry needed.
     return { user: persistNormalizedSessionUser(user), showPostLoginSplash: false };
@@ -450,7 +465,22 @@ export type SignOutOptions = {
 };
 
 /**
- * 30-minute idle timeout — soft-lock to Login without revoking the server session.
+ * Soft logouts never call /auth/mobile/logout (that would kill the session Face ID
+ * needs), so no logout location reached the backend. Send it here, BEFORE the token
+ * is locked/cleared. Bounded wait so the Login screen is never held up for long.
+ */
+async function recordSoftLogoutLocation(reason: 'idle' | 'manual'): Promise<void> {
+  const work = (async () => {
+    const geo = await getClientGeoCoords(4_000);
+    if (!geo) return;
+    const deviceId = await resolveLogoutDeviceId();
+    await authApi.softLogoutAudit({ deviceId, ...geo, reason });
+  })().catch(() => {});
+  await Promise.race([work, new Promise<void>((r) => setTimeout(r, 5_000))]);
+}
+
+/**
+ * Idle timeout — soft-lock to Login without revoking the server session.
  * Does not change Profile Fingerprint / PIN toggles — Login respects those settings.
  */
 export const signOutIdle = createAsyncThunk<void>(
@@ -460,6 +490,7 @@ export const signOutIdle = createAsyncThunk<void>(
     const sessionUser = SecureStorage.getSessionUser<SessionUser>();
 
     if (peek && sessionUser) {
+      await recordSoftLogoutLocation('idle');
       lockSessionForBiometricLogin();
       invalidateApiSession();
       try {
@@ -494,6 +525,7 @@ export const signOut = createAsyncThunk<void, SignOutOptions | undefined>(
       const peek = await SecureStorage.peekAccessTokenIgnoringBiometricLock();
       const sessionUser = SecureStorage.getSessionUser<SessionUser>();
       if (peek && sessionUser) {
+        await recordSoftLogoutLocation('manual');
         lockSessionForBiometricLogin();
         invalidateApiSession();
         return;

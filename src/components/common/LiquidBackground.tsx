@@ -9,7 +9,7 @@
 import React from 'react';
 import {StyleSheet, View, type StyleProp, type ViewStyle} from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
-import {Colors} from '../../theme';
+import {Colors, MAX_CONTENT_WIDTH} from '../../theme';
 
 interface LiquidBackgroundProps {
   children: React.ReactNode;
@@ -50,6 +50,9 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     width: '100%',
+    // Cap + centre on tablets; gradient/glows stay full-bleed.
+    maxWidth: MAX_CONTENT_WIDTH,
+    alignSelf: 'center',
     // Explicit column so ScreenHeader + FlatList share height predictably on iOS.
     flexDirection: 'column',
   },

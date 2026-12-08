@@ -5,7 +5,7 @@
  */
 
 import React, { useState, useMemo } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, useWindowDimensions } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { GlassCard } from '../../../components';
 import { Colors, FontSize, Spacing } from '../../../theme';
 import { formatINR } from '../../../utils/format';
@@ -13,6 +13,7 @@ import type { TollSpend, TollPeriod } from '../../../types/dashboard';
 import { readTollSpendAmount, readTollSpendTxnCount } from '../utils/tollSpendUtils';
 import { DEFAULT_DASHBOARD_TOLL_PERIOD } from '../constants/dashboardDefaults';
 import { dashboardHeader, dashboardContentFont, DASHBOARD_LIGHT_WHITE } from '../dashboardTypography';
+import { useColumnWidth } from '../../../theme';
 
 /** Cap display scaling so Accessibility Large Text does not blow fixed rows. */
 const MAX_FONT_SCALE = 1.2;
@@ -35,7 +36,7 @@ const PERIODS: { value: TollPeriod; short: string }[] = [
 function TollSpendCard({ tollSpend, loading, onViewAll }: TollSpendCardProps) {
   // Default to today so the card opens on the current day's spend.
   const [period, setPeriod] = useState<TollPeriod>(DEFAULT_DASHBOARD_TOLL_PERIOD);
-  const { width: screenWidth } = useWindowDimensions();
+  const screenWidth = useColumnWidth();
   // Narrow phones need a shorter label column so the bar + amount stay aligned.
   const isCompact = screenWidth < 380;
 

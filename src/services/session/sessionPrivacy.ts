@@ -11,29 +11,29 @@
  * Biometry ACL is biometry-only (no device passcode fallback).
  */
 
-import { Platform } from 'react-native';
-import * as Keychain from 'react-native-keychain';
-import { Cache } from '../storage/SecureStorage';
+import { Platform } from "react-native";
+import * as Keychain from "react-native-keychain";
+import { Cache } from "../storage/SecureStorage";
 
 /** Away this long before the session soft-logs out to the Login screen. */
 export const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 
 /** Persisted so cold start still respects idle (in-memory refs alone are not enough). */
-const SESSION_LEFT_AT_KEY = 'session_privacy_left_at';
+const SESSION_LEFT_AT_KEY = "session_privacy_left_at";
 
 /**
  * Challenge service used only for an explicit post-idle biometric prompt.
  * Never created/reset during login — ACL writes on Android can prompt biometrics.
  */
-const UNLOCK_CHALLENGE_SERVICE = 'com.karins.fleet.session-unlock-challenge';
+const UNLOCK_CHALLENGE_SERVICE = "com.karins.fleet.session-unlock-challenge";
 
 /** Biometry only — never fall back to the phone lock / device passcode. */
 const ACCESS_CONTROL = Keychain.ACCESS_CONTROL.BIOMETRY_CURRENT_SET;
 
 const AUTH_PROMPT = {
-  title: 'Unlock Karins Fleet',
-  subtitle: 'Confirm it is you to continue',
-  cancel: 'Cancel',
+  title: "Unlock Karins Fleet",
+  subtitle: "Confirm it is you to continue",
+  cancel: "Cancel",
 };
 
 /** Marks when the app left the foreground — survives process death. */
@@ -44,7 +44,7 @@ export function markSessionLeftAt(atMs: number = Date.now()): void {
 
 export function getSessionLeftAt(): number | null {
   const raw = Cache.getString(SESSION_LEFT_AT_KEY);
-  if (raw == null || raw === '') return null;
+  if (raw == null || raw === "") return null;
   const parsed = Number(raw);
   return Number.isFinite(parsed) ? parsed : null;
 }
@@ -96,19 +96,19 @@ export async function authenticateSessionUnlock(): Promise<{
 
     // No enrolled biometrics — caller should fall through to app-lock PIN.
     if (!biometry) {
-      return { ok: false, reason: 'no_biometry' };
+      return { ok: false, reason: "no_biometry" };
     }
 
     try {
       // ACL challenge is created only here (post-idle unlock path).
       // Android-only securityLevel/storage must not ride along on iOS — undefined
       // native constants + Keystore enums confuse the TurboModule options map.
-      await Keychain.setGenericPassword('challenge', `c:${Date.now()}`, {
+      await Keychain.setGenericPassword("challenge", `c:${Date.now()}`, {
         service: UNLOCK_CHALLENGE_SERVICE,
         accessible: Keychain.ACCESSIBLE.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
         accessControl: ACCESS_CONTROL,
         authenticationPrompt: { ...AUTH_PROMPT },
-        ...(Platform.OS === 'android'
+        ...(Platform.OS === "android"
           ? {
               securityLevel: Keychain.SECURITY_LEVEL.SECURE_SOFTWARE,
               storage: Keychain.STORAGE_TYPE.AES_GCM,
@@ -121,12 +121,14 @@ export async function authenticateSessionUnlock(): Promise<{
         accessControl: ACCESS_CONTROL,
         authenticationPrompt: {
           ...AUTH_PROMPT,
-          title: 'Unlock Karins Fleet',
+          title: "Unlock Karins Fleet",
         },
       });
 
       try {
-        await Keychain.resetGenericPassword({ service: UNLOCK_CHALLENGE_SERVICE });
+        await Keychain.resetGenericPassword({
+          service: UNLOCK_CHALLENGE_SERVICE,
+        });
       } catch {
         // ignore cleanup errors
       }
@@ -135,21 +137,24 @@ export async function authenticateSessionUnlock(): Promise<{
         clearSessionLeftAt();
         return { ok: true };
       }
-      return { ok: false, reason: 'denied' };
+      return { ok: false, reason: "denied" };
     } catch (secureError: unknown) {
       const message =
-        secureError instanceof Error ? secureError.message : String(secureError);
+        secureError instanceof Error
+          ? secureError.message
+          : String(secureError);
       if (/cancel|user.?cancel|code=-128/i.test(message)) {
-        return { ok: false, reason: 'cancelled' };
+        return { ok: false, reason: "cancelled" };
       }
 
       // Emulator / ACL unsupported — treat as cancelled so PIN remains available.
-      return { ok: false, reason: 'fallback_unavailable' };
+      return { ok: false, reason: "fallback_unavailable" };
     }
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Authentication failed';
+    const message =
+      error instanceof Error ? error.message : "Authentication failed";
     if (/cancel|user.?cancel|code=-128/i.test(message)) {
-      return { ok: false, reason: 'cancelled' };
+      return { ok: false, reason: "cancelled" };
     }
     return { ok: false, reason: message };
   }

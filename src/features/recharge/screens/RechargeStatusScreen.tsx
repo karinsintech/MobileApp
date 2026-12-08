@@ -3,14 +3,14 @@
  * redirect or immediate process-recharge response.
  *
  * Route params (deep link or WebView) are not trusted for Success/Fail/amount.
- * Status is always taken from POST /transaction/recharge/check-txn-status.
+ * Status is polled from the payer-scoped GET /transaction/recharge/order-status.
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ActivityIndicator, TouchableOpacity,
 } from 'react-native';
-import { walletApi } from '../../../services/api/walletApi';
+import { unwrapRechargeTxnStatus, walletApi } from '../../../services/api/walletApi';
 import {
   LiquidBackground, GlassCard, ScreenHeader, StatusPill,
 } from '../../../components';
@@ -76,7 +76,8 @@ export default function RechargeStatusScreen({ route, navigation }: any) {
     }
 
     try {
-      const { data } = await walletApi.checkRechargeTxnStatus(transactionId);
+      const response = await walletApi.checkRechargeTxnStatus(transactionId);
+      const data = unwrapRechargeTxnStatus(response?.data);
       applyStatus({
         rechargeStatus: data?.rechargeStatus,
         amount: data?.amount,
@@ -84,8 +85,12 @@ export default function RechargeStatusScreen({ route, navigation }: any) {
         paymentMode: data?.paymentMode ?? paymentMode,
       });
     } catch {
-      setState('unknown');
-      setMessage('Could not verify payment status.');
+      // A transient poll failure must not replace a known outcome or make an
+      // in-flight payment look indeterminate; the interval retries automatically.
+      setState((current: PaymentState) => current === 'success' || current === 'failed' ? current : 'pending');
+      setMessage((current: string) => current === 'Recharge completed successfully.' || current === 'Recharge failed. Please try again.'
+        ? current
+        : 'Could not verify payment yet. Checking again…');
     }
   }, [applyStatus, paymentMode, transactionId]);
 

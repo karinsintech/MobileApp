@@ -9,7 +9,6 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import Svg, {
@@ -25,6 +24,7 @@ import {Colors, FontFamily, FontSize, Radius, Spacing} from '../../../theme';
 import type {DashboardSummary} from '../../../types/dashboard';
 import {fmtNum} from '../../../utils/format';
 import type {FleetIntelligence, MetricTone} from '../dashboardMetrics';
+import { useColumnWidth } from '../../../theme';
 
 interface FleetHealthHeroCardProps {
   summary: DashboardSummary;
@@ -140,7 +140,7 @@ export default function FleetHealthHeroCard({
   intelligence,
   onReviewActions,
 }: FleetHealthHeroCardProps) {
-  const {width} = useWindowDimensions();
+  const width = useColumnWidth();
   // Shrink gauge/shield on narrow phones so mid-column copy stays fully visible on one line
   const isNarrow = width < 390;
   const ringSize = isNarrow ? 86 : 98;

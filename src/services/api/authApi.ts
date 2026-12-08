@@ -79,6 +79,30 @@ export const authApi = {
   pinSignIn: (payload: PinSignInPayload) =>
     apiClient.post<LoginResponse>('/auth/pin/signIn', payload, { withCredentials: true }),
 
+  /**
+   * Face ID / fingerprint unlock never hits the server (it only unlocks the saved
+   * session on the phone), so the backend would never log a login location.
+   * This records the unlock with fresh coords. NOTE: backend must expose this route
+   * (or map it to the same login-session audit used by /auth/signIn).
+   */
+  biometricLoginAudit: (payload: {
+    deviceId: string;
+    latitude: number;
+    longitude: number;
+  }) => apiClient.post('/auth/mobile/biometric-login', payload),
+
+  /**
+   * Soft logout (idle timeout / Face ID lock) keeps the server session alive so the
+   * user can unlock again, so /auth/mobile/logout is NOT called. This stamps the
+   * logout location without revoking the session. Backend must expose this route.
+   */
+  softLogoutAudit: (payload: {
+    deviceId: string;
+    latitude: number;
+    longitude: number;
+    reason: 'idle' | 'manual';
+  }) => apiClient.post('/auth/mobile/soft-logout', payload),
+
   /** Check whether the account has a PIN configured. */
   pinStatus: (mobileNumber: string) =>
     apiClient.post<PinStatusResponse>('/auth/pin/status', { mobileNumber }),

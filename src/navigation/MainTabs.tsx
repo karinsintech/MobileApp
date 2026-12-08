@@ -7,7 +7,7 @@ import type {
   MainTabParamList, DashboardStackParamList, TollStackParamList,
   ClaimsStackParamList, VehiclesStackParamList, MoreStackParamList,
 } from './types';
-import {Colors, FontSize, Radius} from '../theme';
+import {Colors, FontSize, Radius, MAX_CONTENT_WIDTH} from '../theme';
 import {ClaimsIcon, DashboardIcon, MoreIcon, TollIcon, VehiclesIcon} from '../components/icons';
 import { useAppSelector } from '../store';
 import { getLandingRoute } from '../types/auth';
@@ -310,6 +310,9 @@ const styles = StyleSheet.create({
     paddingTop: 6,
   },
   tabBar: {
+    width: '100%',
+    maxWidth: MAX_CONTENT_WIDTH,
+    alignSelf: 'center',
     minHeight: 64,
     flexDirection: 'row',
     alignItems: 'center',

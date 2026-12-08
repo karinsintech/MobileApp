@@ -79,13 +79,23 @@ export interface ProcessRechargeResponse {
   paymentMode?: string;
 }
 
-/** Web POST /transaction/recharge/check-txn-status response. */
+/** Recharge status returned by the payer-facing order-status/verify endpoints. */
 export interface RechargeTxnStatusResponse {
-  orderId: string;
+  orderId?: string;
   amount?: string | number;
   rechargeStatus?: string;
   message?: string;
   paymentMode?: string;
+}
+
+/** Normalize Axios payloads from deployments that wrap response fields in `data`. */
+export function unwrapRechargeTxnStatus(
+  payload: RechargeTxnStatusResponse | { data?: RechargeTxnStatusResponse } | null | undefined,
+): RechargeTxnStatusResponse {
+  if (payload && typeof payload === 'object' && 'data' in payload && payload.data) {
+    return payload.data;
+  }
+  return (payload ?? {}) as RechargeTxnStatusResponse;
 }
 
 /** Web GET /user/customer-balance — pre-recharge customer validation. */
@@ -154,10 +164,17 @@ export const walletApi = {
       { client: 'mobile', ...payload },
     ),
 
-  /** Web parity — POST /transaction/recharge/check-txn-status */
+  /** Cheap, read-only status lookup for the account that started the payment. */
   checkRechargeTxnStatus: (orderId: string) =>
-    apiClient.post<RechargeTxnStatusResponse>(
-      '/transaction/recharge/check-txn-status',
+    apiClient.get<RechargeTxnStatusResponse | { data?: RechargeTxnStatusResponse }>(
+      '/transaction/recharge/order-status',
+      { params: { orderId } },
+    ),
+
+  /** Reconcile Zaakpay after the payer returns from UPI; backend scopes by owner. */
+  verifyRechargeTxnStatus: (orderId: string) =>
+    apiClient.post<RechargeTxnStatusResponse | { data?: RechargeTxnStatusResponse }>(
+      '/transaction/recharge/verify-order',
       { orderId },
     ),
 
