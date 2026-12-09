@@ -16,7 +16,7 @@ import * as Keychain from "react-native-keychain";
 import { Cache } from "../storage/SecureStorage";
 
 /** Away this long before the session soft-logs out to the Login screen. */
-export const SESSION_IDLE_TIMEOUT_MS = 30 * 1000;
+export const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 
 /** Persisted so cold start still respects idle (in-memory refs alone are not enough). */
 const SESSION_LEFT_AT_KEY = "session_privacy_left_at";
