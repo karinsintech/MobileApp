@@ -1,9 +1,12 @@
 /**
- * Runs report export downloads directly to device storage.
+ * Runs report Excel/PDF exports: Downloads on Android, Share sheet on iOS.
  */
 
 import { Alert } from 'react-native';
-import { downloadBinaryFile } from '../../../utils/fileExport';
+import {
+  downloadBinaryFile,
+  notifyBinaryFileExportResult,
+} from '../../../utils/fileExport';
 
 export async function runReportExport(
   format: 'excel' | 'pdf',
@@ -16,7 +19,7 @@ export async function runReportExport(
       ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
       : 'application/pdf';
     const location = await downloadBinaryFile(response.data, filename, mimeType);
-    Alert.alert('Download complete', `${filename} saved to ${location}.`);
+    notifyBinaryFileExportResult(filename, location);
   } catch {
     Alert.alert('Export failed', `Could not export ${format.toUpperCase()} file. Please try again.`);
   }

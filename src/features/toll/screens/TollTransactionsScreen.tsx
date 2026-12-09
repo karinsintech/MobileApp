@@ -39,7 +39,10 @@ import {
 } from "../../../components";
 import { Colors, FontSize, Spacing, Radius } from "../../../theme";
 import { formatINR, fmtDateTime } from "../../../utils/format";
-import { downloadBinaryFile } from "../../../utils/fileExport";
+import {
+  downloadBinaryFile,
+  notifyBinaryFileExportResult,
+} from "../../../utils/fileExport";
 import {
   ReportExportDropdown,
   WebDownloadIcon,
@@ -513,7 +516,7 @@ export default function TollTransactionsScreen() {
         filename,
         mimeType,
       );
-      Alert.alert("Download complete", `${filename} saved to ${location}.`);
+      notifyBinaryFileExportResult(filename, location);
     } catch (err: unknown) {
       Alert.alert(
         "Export failed",

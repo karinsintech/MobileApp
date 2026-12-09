@@ -21,7 +21,10 @@ import {
 } from '../../../components';
 import { Colors, FontSize, Spacing, Radius } from '../../../theme';
 import { fmtDateTime } from '../../../utils/format';
-import { downloadBinaryFile } from '../../../utils/fileExport';
+import {
+  downloadBinaryFile,
+  notifyBinaryFileExportResult,
+} from '../../../utils/fileExport';
 import { WebDownloadIcon } from '../components/ReportExportMenu';
 import { requiresAdminContextPicker } from '../../../types/auth';
 import { canShowAgentFilter } from '../../toll/components/TagInventoryFilterPanel';
@@ -241,7 +244,7 @@ export default function WalletTransactionReportScreen() {
         : 'application/pdf';
 
       const location = await downloadBinaryFile(response.data, filename, mimeType);
-      Alert.alert('Download complete', `${filename} saved to ${location}.`);
+      notifyBinaryFileExportResult(filename, location);
     } catch {
       Alert.alert('Export failed', `Could not export ${format.toUpperCase()} file. Please try again.`);
     } finally {

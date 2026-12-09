@@ -34,7 +34,10 @@ import {
 } from "../../../components";
 import { Colors, FontSize, Spacing, Radius } from "../../../theme";
 import { formatINR, fmtDateTime } from "../../../utils/format";
-import { downloadBinaryFile } from "../../../utils/fileExport";
+import {
+  downloadBinaryFile,
+  notifyBinaryFileExportResult,
+} from "../../../utils/fileExport";
 import {
   canAccessRecharge,
   requiresAdminContextPicker,
@@ -328,7 +331,7 @@ export default function WalletScreen() {
           filename,
           excelMime,
         );
-        Alert.alert("Download complete", `${filename} saved to ${location}.`);
+        notifyBinaryFileExportResult(filename, location);
         return;
       }
 
@@ -339,7 +342,7 @@ export default function WalletScreen() {
         filename,
         excelMime,
       );
-      Alert.alert("Download complete", `${filename} saved to ${location}.`);
+      notifyBinaryFileExportResult(filename, location);
     } catch {
       Alert.alert(
         "Export failed",

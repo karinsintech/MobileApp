@@ -16,7 +16,10 @@ import { apiClient, getApiErrorMessage } from '../../../services/api/client';
 import { useAppSelector, selectAuthState } from '../../../store';
 import { LiquidBackground, GlassCard, SkeletonCard, EmptyState, ScreenHeader } from '../../../components';
 import { Colors, FontSize, Spacing, Radius } from '../../../theme';
-import { downloadBinaryFile } from '../../../utils/fileExport';
+import {
+  downloadBinaryFile,
+  notifyBinaryFileExportResult,
+} from '../../../utils/fileExport';
 import {
   ReportExportDropdown,
   WebDownloadIcon,
@@ -317,7 +320,7 @@ export default function VehiclesScreen() {
         ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         : 'application/pdf';
       const location = await downloadBinaryFile(response.data, filename, mimeType);
-      Alert.alert('Download complete', `${filename} saved to ${location}.`);
+      notifyBinaryFileExportResult(filename, location);
     } catch (err: unknown) {
       Alert.alert(
         'Export failed',

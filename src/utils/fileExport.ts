@@ -1,6 +1,8 @@
 /**
- * Saves binary API export responses directly to the device Downloads folder.
- * Android uses the NativeFileDownload TurboModule (MediaStore); iOS uses Documents.
+ * Saves binary API export responses (Excel/PDF) for the user to keep or share.
+ * Android writes into public Downloads via NativeFileDownload (MediaStore).
+ * iOS has no public Downloads equivalent — open the system Share sheet from a
+ * cache temp file so the user can Save to Files / Mail / etc. without a silent download.
  *
  * On RN 0.86 bridgeless, legacy NativeModules.FileDownload is not callable
  * ("undefined is not a function") — TurboModuleRegistry is required.
@@ -11,8 +13,9 @@
 
 /* eslint-disable no-bitwise */
 
-import { PermissionsAndroid, Platform } from 'react-native';
+import { Alert, PermissionsAndroid, Platform } from 'react-native';
 import RNFS from 'react-native-fs';
+import Share from 'react-native-share';
 import NativeFileDownload from '../../specs/NativeFileDownload';
 
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -188,14 +191,14 @@ async function ensureLegacyWritePermission(): Promise<void> {
 }
 
 /**
- * Writes export bytes straight to Downloads (Android) or Documents (iOS).
- * Returns a short location label for success messaging.
+ * Android: persist to Downloads and return a path label for the success alert.
+ * iOS: stage in Caches, present Share, return null (share UI is the confirmation).
  */
 export async function downloadBinaryFile(
   data: unknown,
   filename: string,
   mimeType: string,
-): Promise<string> {
+): Promise<string | null> {
   const base64 = toBase64(data);
   const safeName = uniqueExportFilename(filename);
 
@@ -221,10 +224,42 @@ export async function downloadBinaryFile(
     return `Downloads/${safeName}`;
   }
 
-  // iOS: app Documents is the user-visible Files location for this app.
-  const path = `${RNFS.DocumentDirectoryPath}/${safeName}`;
+  // Cache-only staging — avoids leaving a permanent copy in app Documents.
+  const path = `${RNFS.CachesDirectoryPath}/${safeName}`;
   await writeFileOverwrite(path, base64);
-  return `Files/${safeName}`;
+
+  try {
+    // failOnCancel: user dismissing the sheet is not a failed export.
+    await Share.open({
+      url: path.startsWith('file://') ? path : `file://${path}`,
+      type: mimeType,
+      filename: safeName,
+      failOnCancel: false,
+    });
+  } finally {
+    // Best-effort cleanup so repeated exports do not fill Caches.
+    try {
+      if (await RNFS.exists(path)) {
+        await RNFS.unlink(path);
+      }
+    } catch {
+      // Ignore cleanup failures — OS will eventually reclaim cache.
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Shows the Android "saved to Downloads" alert; no-op after iOS share.
+ * Keeps every export screen from branching on Platform themselves.
+ */
+export function notifyBinaryFileExportResult(
+  label: string,
+  location: string | null,
+): void {
+  if (location == null) return;
+  Alert.alert('Download complete', `${label} saved to ${location}.`);
 }
 
 /** Guess image MIME from the URL / filename so MediaStore indexes Downloads correctly. */

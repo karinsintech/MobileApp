@@ -20,7 +20,10 @@ import { Colors, FontSize, Spacing, Radius } from '../../../theme';
 import { PrivilegeIds } from '../../../types/accessMenus';
 import { isCustomer } from '../../../types/auth';
 import { useHasAccess } from '../../../hooks/useHasAccess';
-import { downloadBinaryFile } from '../../../utils/fileExport';
+import {
+  downloadBinaryFile,
+  notifyBinaryFileExportResult,
+} from '../../../utils/fileExport';
 import IncentiveReportFilterPanel from '../components/IncentiveReportFilterPanel';
 import {
   ReportExportDropdown,
@@ -200,7 +203,7 @@ export default function IncentiveReportScreen() {
         `Incentive_Receipt_${safeName}.pdf`,
         'application/pdf',
       );
-      Alert.alert('Download complete', `Receipt saved to ${location}.`);
+      notifyBinaryFileExportResult('Receipt', location);
     } catch (error) {
       // Shared client maps some HTTP failures to sign-in copy — keep receipt-specific text.
       const rawMessage = getApiErrorMessage(error, '');
