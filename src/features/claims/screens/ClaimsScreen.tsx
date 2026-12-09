@@ -65,6 +65,8 @@ export default function ClaimsScreen() {
   const [customers, setCustomers] = useState<ClaimCustomerOption[]>([]);
   const [claims, setClaims] = useState<ClaimListItem[]>([]);
   const [total, setTotal] = useState(0);
+  // Keep the ALL total separate from `total`, which changes with each status tab.
+  const [allClaimsCount, setAllClaimsCount] = useState<number | null>(null);
   const [summaryCounts, setSummaryCounts] = useState<Record<ClaimFilter, number>>(
     () => claimsSummaryToFilterCounts(null),
   );
@@ -162,6 +164,7 @@ export default function ClaimsScreen() {
       if (pg === 1) setClaims(mapped);
       else setClaims((prev) => [...prev, ...mapped]);
       setTotal(data.count ?? mapped.length);
+      if (filter === 'ALL') setAllClaimsCount(data.count ?? mapped.length);
       setPage(pg);
     } catch { /* handle silently — FlatList shows empty state */ }
     finally {
@@ -231,15 +234,18 @@ export default function ClaimsScreen() {
   }, [filter, summaryCounts.PENDING]);
 
   const filterCounts = useMemo(() => {
-    // Prefer list totals for ALL so badges match the date/customer-scoped ledger.
-    // Other chips still use dashboard summary until the full list is loaded.
+    // Preserve the ALL badge while `total` tracks the currently selected status tab.
+    // Prefer the ALL-list total so it reflects the same date/customer filters.
+    const allCount = allClaimsCount ?? (filter === 'ALL' ? total : summaryCounts.ALL);
     const hasFullList = total > 0 && claims.length >= total;
-    if (hasFullList) return computeClaimFilterCounts(claims, total);
+    if (hasFullList) {
+      return { ...computeClaimFilterCounts(claims, total), ALL: allCount };
+    }
     return {
       ...summaryCounts,
-      ALL: total > 0 ? total : summaryCounts.ALL,
+      ALL: allCount,
     };
-  }, [claims, total, summaryCounts]);
+  }, [allClaimsCount, claims, filter, total, summaryCounts]);
 
   const handleLoadMore = () => {
     if (!loadingMore && !loading && claims.length < total) {

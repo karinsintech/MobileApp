@@ -35,8 +35,8 @@ const LEGENDS: {
 ];
 
 // SVG donut geometry — mirrors the web DriverSection ring (viewBox 100x100).
-const DONUT_SIZE = 82;
-const DONUT_RADIUS = 30;
+const DONUT_SIZE = 112;
+const DONUT_RADIUS = 38;
 const DONUT_STROKE = 8;
 const DONUT_CIRCUMFERENCE = 2 * Math.PI * DONUT_RADIUS;
 
@@ -205,7 +205,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
   },
   viewBtnText: { color: Colors.white, fontWeight: '700', fontSize: dashboardContentFont.sm },
-  body: { flexDirection: 'row', alignItems: 'center', gap: 16, padding: Spacing[4] },
+  body: { flexDirection: 'row', alignItems: 'center', gap: 16, padding: Spacing[4], minHeight: 136 },
   donutWrap: {
     width: DONUT_SIZE,
     height: DONUT_SIZE,
@@ -224,8 +224,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   // Driver metrics stay regular under the bold section heading.
-  donutValue: { fontSize: FontSize.xl, fontWeight: '400', color: Colors.white },
-  donutLabel: { fontSize: dashboardContentFont.micro, fontWeight: '400', color: DASHBOARD_LIGHT_WHITE, letterSpacing: 0.5 },
+  donutValue: { fontSize: FontSize.xl, lineHeight: 28, fontWeight: '400', color: Colors.white },
+  donutLabel: { fontSize: dashboardContentFont.xs, lineHeight: 16, fontWeight: '400', color: DASHBOARD_LIGHT_WHITE, letterSpacing: 0.5 },
   legendCol: { flex: 1, gap: 6 },
   legendRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   legendLeft: { flexDirection: 'row', alignItems: 'center', gap: 6 },

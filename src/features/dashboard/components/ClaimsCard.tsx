@@ -45,8 +45,8 @@ const LEGENDS: {
 ];
 
 // SVG donut geometry — consistent with the Fleet / Driver dashboard rings.
-const DONUT_SIZE = 92;
-const DONUT_RADIUS = 30;
+const DONUT_SIZE = 116;
+const DONUT_RADIUS = 38;
 const DONUT_STROKE = 8;
 const DONUT_CIRCUMFERENCE = 2 * Math.PI * DONUT_RADIUS;
 
@@ -229,7 +229,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
   },
   viewBtnText: { color: Colors.white, fontWeight: '700', fontSize: dashboardContentFont.sm },
-  body: { padding: Spacing[4], gap: 12 },
+  body: { padding: Spacing[4], gap: 12, minHeight: 148 },
   chartRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   donutWrap: {
     width: DONUT_SIZE, height: DONUT_SIZE, alignItems: 'center', justifyContent: 'center', flexShrink: 0,
@@ -245,8 +245,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   // Claim counts/amounts stay regular under the bold card heading.
-  donutValue: { fontSize: FontSize.xl, fontWeight: '400', color: Colors.white },
-  donutLabel: { fontSize: dashboardContentFont.micro, fontWeight: '400', color: DASHBOARD_LIGHT_WHITE, letterSpacing: 0.5 },
+  donutValue: { fontSize: FontSize.xl, lineHeight: 28, fontWeight: '400', color: Colors.white },
+  donutLabel: { fontSize: dashboardContentFont.xs, lineHeight: 16, fontWeight: '400', color: DASHBOARD_LIGHT_WHITE, letterSpacing: 0.5 },
   legendCol: { flex: 1, minWidth: 0, gap: 7 },
   legendRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
   legendLeft: { flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 },
