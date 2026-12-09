@@ -1,6 +1,6 @@
 /**
  * Session privacy gate — opaque cover on AppState inactive/background, plus
- * 30-minute idle logout to the Login screen (MM-01).
+ * idle logout (SESSION_IDLE_TIMEOUT_MS) to the Login screen (MM-01).
  *
  * After idle timeout the user is soft-signed-out so Login can offer password,
  * account PIN, or Fingerprint. Unlock overlays are no longer used here.
@@ -93,7 +93,7 @@ export function SessionPrivacyGate() {
       const timedOut = awayMs >= SESSION_IDLE_TIMEOUT_MS;
 
       if (timedOut) {
-        // 30 minutes away → Login (password / PIN / Fingerprint).
+        // Away long enough → Login (password / PIN / Fingerprint) + soft-logout audit.
         runIdleLogout();
       } else {
         clearSessionLeftAt();

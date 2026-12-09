@@ -1,16 +1,27 @@
 /**
- * Wallet menu — balance card plus a single Recent Transactions feed that
- * merges wallet debits/credits and recharge history, newest first.
+ * Wallet menu — balance card plus two tabs:
+ *  1. Payment Gateway  (successful recharge history only)
+ *  2. Wallet Transaction (wallet debits/credits)
+ *
+ * Both tabs page at 10 rows and append on scroll so the list can grow to all data.
  */
 
-import React, { useState, useCallback, useEffect } from "react";
-import { View, Text, FlatList, StyleSheet, RefreshControl } from "react-native";
+import React, { useState, useCallback, useEffect, useRef } from "react";
+import {
+  View,
+  Text,
+  FlatList,
+  StyleSheet,
+  RefreshControl,
+  TouchableOpacity,
+  ActivityIndicator,
+  Alert,
+} from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import {
   walletApi,
   mapWalletTransactionRow,
   mapRechargeTransactionRow,
-  mergeRecentWalletTransactions,
 } from "../../../services/api/walletApi";
 import { useAppSelector } from "../../../store";
 import {
@@ -21,17 +32,28 @@ import {
   ScreenHeader,
   StatusPill,
 } from "../../../components";
-import { Colors, FontSize, Spacing } from "../../../theme";
+import { Colors, FontSize, Spacing, Radius } from "../../../theme";
 import { formatINR, fmtDateTime } from "../../../utils/format";
+import { downloadBinaryFile } from "../../../utils/fileExport";
 import {
   canAccessRecharge,
   requiresAdminContextPicker,
 } from "../../../types/auth";
 import type { WalletTransaction } from "../../../types/dashboard";
+import { WebDownloadIcon } from "../../reports/components/ReportExportMenu";
 import WalletBalanceCard from "../../dashboard/components/WalletBalanceCard";
 import { useDashboardWallet } from "../hooks/useDashboardWallet";
 
-const RECENT_PAGE_SIZE = 30;
+/** First paint and each scroll page — keep requests small for mobile. */
+const PAGE_SIZE = 10;
+
+type TabKey = "gateway" | "wallet";
+type FetchMode = "replace" | "append" | "refresh";
+
+const TABS: { key: TabKey; label: string }[] = [
+  { key: "gateway", label: "Payment Gateway" },
+  { key: "wallet", label: "Wallet Transaction" },
+];
 
 function TransactionDivider() {
   return <View style={styles.divider} />;
@@ -47,6 +69,11 @@ function statusPillVariant(
     return "danger";
   if (/PENDING|INITIAT|PROCESS/.test(normalized)) return "warning";
   return "neutral";
+}
+
+/** Payment Gateway tab lists settled top-ups only — hide pending/failed PG rows. */
+function isSuccessfulRecharge(item: WalletTransaction): boolean {
+  return statusPillVariant(item.status) === "success";
 }
 
 /** Amount color: pending recharges must not look like settled success credits. */
@@ -78,58 +105,250 @@ export default function WalletScreen() {
   const canScopeByCustomerId = requiresAdminContextPicker(user?.roleKey);
   const canRecharge = canAccessRecharge(user?.roleKey);
 
-  const [txns, setTxns] = useState<WalletTransaction[]>([]);
+  const [activeTab, setActiveTab] = useState<TabKey>("gateway");
+  const [walletTxns, setWalletTxns] = useState<WalletTransaction[]>([]);
+  const [rechargeTxns, setRechargeTxns] = useState<WalletTransaction[]>([]);
+  const [walletPage, setWalletPage] = useState(1);
+  const [rechargePage, setRechargePage] = useState(1);
+  const [walletHasMore, setWalletHasMore] = useState(true);
+  const [rechargeHasMore, setRechargeHasMore] = useState(true);
   const [txnsLoading, setTxnsLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
-  const fetchTransactions = useCallback(
-    async (isRefresh = false) => {
+  // FlatList can fire onEndReached twice before React state flips — guard with a ref.
+  const loadingMoreRef = useRef(false);
+  const walletCountRef = useRef(0);
+  const rechargeCountRef = useRef(0);
+
+  useEffect(() => {
+    walletCountRef.current = walletTxns.length;
+  }, [walletTxns.length]);
+
+  useEffect(() => {
+    rechargeCountRef.current = rechargeTxns.length;
+  }, [rechargeTxns.length]);
+
+  const scopeParams = useCallback(() => {
+    return canScopeByCustomerId && customerId ? { customerId } : {};
+  }, [canScopeByCustomerId, customerId]);
+
+  const beginFetch = (mode: FetchMode) => {
+    if (mode === "refresh") setRefreshing(true);
+    else if (mode === "append") {
+      loadingMoreRef.current = true;
+      setLoadingMore(true);
+    } else setTxnsLoading(true);
+  };
+
+  const endFetch = () => {
+    setTxnsLoading(false);
+    setRefreshing(false);
+    setLoadingMore(false);
+    loadingMoreRef.current = false;
+  };
+
+  /** Wallet Transaction tab — straight page append; no client status filter. */
+  const fetchWalletPage = useCallback(
+    async (page: number, mode: FetchMode) => {
+      const { data } = await walletApi.getTransactions({
+        pageNo: page,
+        pageSize: PAGE_SIZE,
+        ...scopeParams(),
+      });
+      const rows = (data.rows ?? []).map(mapWalletTransactionRow);
+      const total = data.count ?? 0;
+
+      setWalletTxns((prev) => (mode === "append" ? [...prev, ...rows] : rows));
+      setWalletPage(page);
+      const nextLength =
+        mode === "append" ? walletCountRef.current + rows.length : rows.length;
+      // Prefer API count when present; otherwise stop once a short page arrives.
+      setWalletHasMore(
+        total > 0 ? nextLength < total : rows.length >= PAGE_SIZE,
+      );
+    },
+    [scopeParams],
+  );
+
+  /**
+   * Payment Gateway — success-only. Because failures are dropped client-side,
+   * keep walking API pages until we collect a usable batch or the feed ends.
+   */
+  const fetchRechargePage = useCallback(
+    async (startPage: number, mode: FetchMode) => {
+      let sourcePage = startPage;
+      let accumulated: WalletTransaction[] = [];
+      let exhausted = false;
+      // First open: fill ~one screen of successes. Load-more: at least one more row.
+      const targetCount = mode === "append" ? 1 : PAGE_SIZE;
+
+      while (true) {
+        const { data } = await walletApi.getRecharges({
+          pageNo: sourcePage,
+          pageSize: PAGE_SIZE,
+          ...scopeParams(),
+        });
+        const rawRows = data.rows ?? [];
+        const total = data.count ?? 0;
+        const successRows = rawRows
+          .map(mapRechargeTransactionRow)
+          .filter(isSuccessfulRecharge);
+
+        accumulated = [...accumulated, ...successRows];
+        exhausted =
+          rawRows.length === 0 ||
+          rawRows.length < PAGE_SIZE ||
+          (total > 0 && sourcePage * PAGE_SIZE >= total);
+
+        if (exhausted || accumulated.length >= targetCount) break;
+        sourcePage += 1;
+      }
+
+      setRechargeTxns((prev) =>
+        mode === "append" ? [...prev, ...accumulated] : accumulated,
+      );
+      setRechargePage(sourcePage);
+      setRechargeHasMore(!exhausted);
+    },
+    [scopeParams],
+  );
+
+  /** Initial / pull-to-refresh — reset both tabs from page 1. */
+  const fetchBothFirstPages = useCallback(
+    async (mode: Exclude<FetchMode, "append"> = "replace") => {
       if (needsCustomerScope && !customerId) return;
-      isRefresh ? setRefreshing(true) : setTxnsLoading(true);
-
-      const scopeParams =
-        canScopeByCustomerId && customerId ? { customerId } : {};
+      beginFetch(mode);
 
       try {
-        const [walletRes, rechargeRes] = await Promise.all([
-          walletApi.getTransactions({
-            pageNo: 1,
-            pageSize: RECENT_PAGE_SIZE,
-            ...scopeParams,
-          }),
-          walletApi.getRecharges({
-            pageNo: 1,
-            pageSize: RECENT_PAGE_SIZE,
-            ...scopeParams,
-          }),
+        await Promise.all([
+          fetchWalletPage(1, mode),
+          fetchRechargePage(1, mode),
         ]);
-
-        const walletRows = (walletRes.data.rows ?? []).map(
-          mapWalletTransactionRow,
-        );
-        const rechargeRows = (rechargeRes.data.rows ?? []).map(
-          mapRechargeTransactionRow,
-        );
-        setTxns(walletRows);
       } catch {
-        setTxns([]);
+        setWalletTxns([]);
+        setRechargeTxns([]);
+        setWalletHasMore(false);
+        setRechargeHasMore(false);
+        setWalletPage(1);
+        setRechargePage(1);
       } finally {
-        setTxnsLoading(false);
-        setRefreshing(false);
+        endFetch();
       }
     },
-    [canScopeByCustomerId, customerId, needsCustomerScope],
+    [customerId, fetchRechargePage, fetchWalletPage, needsCustomerScope],
   );
 
   useEffect(() => {
-    fetchTransactions();
-  }, [fetchTransactions]);
+    fetchBothFirstPages("replace");
+  }, [fetchBothFirstPages]);
 
   const handleRefresh = useCallback(async () => {
-    setRefreshing(true);
-    await Promise.all([refetchWallet(true), fetchTransactions(true)]);
-    setRefreshing(false);
-  }, [refetchWallet, fetchTransactions]);
+    // fetchBothFirstPages("refresh") owns the list refreshing flag via begin/endFetch.
+    await Promise.all([refetchWallet(true), fetchBothFirstPages("refresh")]);
+  }, [refetchWallet, fetchBothFirstPages]);
+
+  const handleLoadMore = useCallback(async () => {
+    if (txnsLoading || refreshing || loadingMoreRef.current) return;
+
+    if (activeTab === "gateway") {
+      if (!rechargeHasMore) return;
+      beginFetch("append");
+      try {
+        await fetchRechargePage(rechargePage + 1, "append");
+      } catch {
+        /* keep existing rows; user can retry by scrolling again */
+      } finally {
+        endFetch();
+      }
+      return;
+    }
+
+    if (!walletHasMore) return;
+    beginFetch("append");
+    try {
+      await fetchWalletPage(walletPage + 1, "append");
+    } catch {
+      /* keep existing rows; user can retry by scrolling again */
+    } finally {
+      endFetch();
+    }
+  }, [
+    activeTab,
+    fetchRechargePage,
+    fetchWalletPage,
+    rechargeHasMore,
+    rechargePage,
+    refreshing,
+    txnsLoading,
+    walletHasMore,
+    walletPage,
+  ]);
+
+  const handleSelectTab = useCallback((tab: TabKey) => {
+    setActiveTab(tab);
+    // Menu options differ per tab — close so the user reopens for the new feed.
+    setShowExportMenu(false);
+  }, []);
+
+  /**
+   * Excel-only download for the selected tab:
+   *  - Payment Gateway → recharge Excel (success-only via yapStatus)
+   *  - Wallet Transaction → ledger Excel
+   */
+  const handleExportExcel = useCallback(async () => {
+    if (needsCustomerScope && !customerId) {
+      Alert.alert(
+        "Select a customer",
+        "Choose a customer on Dashboard before exporting wallet data.",
+      );
+      return;
+    }
+    if (exporting) return;
+
+    setShowExportMenu(false);
+    setExporting(true);
+
+    const scoped = scopeParams();
+    const excelMime =
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+    try {
+      if (activeTab === "gateway") {
+        // Gateway list is success-only; keep the export aligned with that filter.
+        const response = await walletApi.exportRechargesExcel({
+          ...scoped,
+          yapStatus: "SUCCESS",
+        });
+        const filename = "Payment_Gateway_transactions.xlsx";
+        const location = await downloadBinaryFile(
+          response.data,
+          filename,
+          excelMime,
+        );
+        Alert.alert("Download complete", `${filename} saved to ${location}.`);
+        return;
+      }
+
+      const response = await walletApi.exportTransactionsExcel(scoped);
+      const filename = "Wallet_transactions.xlsx";
+      const location = await downloadBinaryFile(
+        response.data,
+        filename,
+        excelMime,
+      );
+      Alert.alert("Download complete", `${filename} saved to ${location}.`);
+    } catch {
+      Alert.alert(
+        "Export failed",
+        "Could not export Excel file. Please try again.",
+      );
+    } finally {
+      setExporting(false);
+    }
+  }, [activeTab, customerId, exporting, needsCustomerScope, scopeParams]);
 
   const renderTxn = ({ item }: { item: WalletTransaction }) => {
     const tone = amountTone(item);
@@ -190,6 +409,30 @@ export default function WalletScreen() {
 
   const isLoading = walletLoading || txnsLoading;
   const isRefreshing = walletRefreshing || refreshing;
+  const data = activeTab === "gateway" ? rechargeTxns : walletTxns;
+  const hasMore = activeTab === "gateway" ? rechargeHasMore : walletHasMore;
+
+  const tabBar = (
+    <View style={styles.tabBar}>
+      {TABS.map((tab) => {
+        const active = tab.key === activeTab;
+        return (
+          <TouchableOpacity
+            key={tab.key}
+            style={[styles.tabBtn, active && styles.tabBtnActive]}
+            onPress={() => handleSelectTab(tab.key)}
+            activeOpacity={0.8}
+          >
+            <Text style={[styles.tabText, active && styles.tabTextActive]}>
+              {tab.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+
+  const exportIconColor = showExportMenu ? Colors.infoLight : Colors.blue;
 
   const listHeader = (
     <>
@@ -218,17 +461,52 @@ export default function WalletScreen() {
         </>
       )}
 
-      <Text style={styles.sectionLabel}>RECENT TRANSACTIONS</Text>
+      {tabBar}
     </>
   );
 
   return (
     <LiquidBackground>
-      <ScreenHeader title="Wallet" showBack />
+      <ScreenHeader
+        title="Wallet"
+        showBack
+        rightElement={
+          <TouchableOpacity
+            style={[styles.iconBtn, showExportMenu && styles.iconBtnActive]}
+            onPress={() => setShowExportMenu((open) => !open)}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel={
+              activeTab === "gateway"
+                ? "Download payment gateway data"
+                : "Download wallet transaction data"
+            }
+          >
+            {exporting ? (
+              <ActivityIndicator size="small" color={exportIconColor} />
+            ) : (
+              <WebDownloadIcon color={exportIconColor} size={18} />
+            )}
+          </TouchableOpacity>
+        }
+      />
+
+      {/* Both tabs export Excel only. */}
+      {showExportMenu ? (
+        <View style={styles.exportMenu}>
+          <TouchableOpacity
+            style={styles.exportOption}
+            onPress={handleExportExcel}
+          >
+            <Text style={styles.exportOptionText}>Export Excel</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       <FlatList
-        data={txns}
+        data={data}
         keyExtractor={(t, i) =>
-          `${t.source ?? "wallet"}-${t.referenceNo || t.transactionDate}-${t.id}-${i}`
+          `${activeTab}-${t.source ?? "wallet"}-${t.referenceNo || t.transactionDate}-${t.id}-${i}`
         }
         renderItem={renderTxn}
         refreshControl={
@@ -247,9 +525,30 @@ export default function WalletScreen() {
               ))}
             </View>
           ) : (
-            <EmptyState title="No transactions" icon="💳" />
+            <EmptyState
+              title={
+                activeTab === "gateway"
+                  ? "No successful payment gateway transactions"
+                  : "No wallet transactions"
+              }
+              icon="💳"
+            />
           )
         }
+        ListFooterComponent={
+          loadingMore ? (
+            <View style={styles.footerLoader}>
+              <ActivityIndicator color={Colors.blue} />
+            </View>
+          ) : null
+        }
+        // Skip load-more while the first page is empty/loading to avoid double fetches.
+        onEndReached={
+          !isLoading && data.length > 0 && hasMore
+            ? handleLoadMore
+            : undefined
+        }
+        onEndReachedThreshold={0.4}
         contentContainerStyle={styles.list}
         ItemSeparatorComponent={TransactionDivider}
         showsVerticalScrollIndicator={false}
@@ -283,15 +582,74 @@ const styles = StyleSheet.create({
     padding: Spacing[3],
   },
   errorText: { color: Colors.dangerLight, fontSize: FontSize.sm },
-  sectionLabel: {
-    fontSize: FontSize.xs,
-    fontWeight: "700",
-    color: Colors.text.label,
-    letterSpacing: 1.2,
-    paddingHorizontal: Spacing[4],
-    marginBottom: Spacing[2],
-    marginTop: Spacing[3],
+  footerLoader: {
+    paddingVertical: Spacing[4],
+    alignItems: "center",
   },
+  iconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: Colors.glass.bg,
+    borderWidth: 1,
+    borderColor: Colors.glass.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  iconBtnActive: {
+    backgroundColor: Colors.infoBg,
+    borderColor: Colors.infoBorder,
+  },
+  exportMenu: {
+    marginHorizontal: Spacing[4],
+    marginBottom: Spacing[2],
+    backgroundColor: Colors.bg.d2,
+    borderWidth: 1,
+    borderColor: Colors.glass.border,
+    borderRadius: Radius.md,
+    overflow: "hidden",
+  },
+  exportOption: {
+    paddingHorizontal: Spacing[3],
+    paddingVertical: 12,
+  },
+  exportOptionText: {
+    fontSize: FontSize.sm,
+    fontWeight: "700",
+    color: Colors.infoLight,
+  },
+
+  /* Tabs */
+  tabBar: {
+    flexDirection: "row",
+    marginHorizontal: Spacing[4],
+    marginTop: Spacing[3],
+    marginBottom: Spacing[2],
+    padding: 4,
+    borderRadius: 12,
+    backgroundColor: "rgba(255,255,255,0.06)",
+    borderWidth: 1,
+    borderColor: Colors.divider,
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  tabBtnActive: {
+    backgroundColor: Colors.blue,
+  },
+  tabText: {
+    fontSize: FontSize.sm,
+    fontWeight: "600",
+    color: Colors.text.secondary,
+  },
+  tabTextActive: {
+    color: Colors.white,
+  },
+
   txnRow: {
     flexDirection: "row",
     alignItems: "center",

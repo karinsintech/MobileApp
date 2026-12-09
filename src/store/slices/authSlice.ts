@@ -259,6 +259,37 @@ export const signInWithPin = createAsyncThunk<
 });
 
 /**
+ * Soft logouts never call /auth/mobile/logout (that would kill the session Face ID
+ * needs), so logout_* would never reach Login Sessions. Stamp here BEFORE the token
+ * is locked/cleared. Always call the API — coords are best-effort; logout_time is not.
+ */
+async function recordSoftLogoutLocation(reason: 'idle' | 'manual'): Promise<void> {
+  try {
+    // Prefer warm/MMKV cache so resume-after-idle is not dropped on a cold GPS lock.
+    const geo = await getCachedOrFreshGeoCoords(4_000);
+    const deviceId = await resolveLogoutDeviceId();
+    // Soft-lock may already hide the JWT from axios — peek so audit still authenticates.
+    const token =
+      (await SecureStorage.getAccessToken()) ||
+      (await SecureStorage.peekAccessTokenIgnoringBiometricLock());
+    if (!token) return;
+
+    await authApi.softLogoutAudit(
+      {
+        deviceId,
+        reason,
+        ...(geo
+          ? { latitude: geo.latitude, longitude: geo.longitude }
+          : {}),
+      },
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+  } catch {
+    // Soft-logout audit is best-effort — local lock must still proceed.
+  }
+}
+
+/**
  * Fingerprint / Face ID login — no mobile number.
  * Unlocks the soft-locked Keychain session after OS biometrics succeed.
  */
@@ -347,6 +378,20 @@ export const restoreSession = createAsyncThunk<
           disableBiometricLogin();
           invalidateApiSession();
           return null;
+        }
+        // Cold start after idle never mounts SessionPrivacyGate as authenticated,
+        // so stamp Login Sessions logout here before soft-lock hides the Bearer.
+        try {
+          const {
+            hasSessionIdleTimedOut,
+            clearSessionLeftAt,
+          } = await import('../../services/session/sessionPrivacy');
+          if (hasSessionIdleTimedOut()) {
+            await recordSoftLogoutLocation('idle');
+            clearSessionLeftAt();
+          }
+        } catch {
+          // ignore — soft-lock must still proceed
         }
         lockSessionForBiometricLogin();
         invalidateApiSession();
@@ -465,21 +510,6 @@ export type SignOutOptions = {
 };
 
 /**
- * Soft logouts never call /auth/mobile/logout (that would kill the session Face ID
- * needs), so no logout location reached the backend. Send it here, BEFORE the token
- * is locked/cleared. Bounded wait so the Login screen is never held up for long.
- */
-async function recordSoftLogoutLocation(reason: 'idle' | 'manual'): Promise<void> {
-  const work = (async () => {
-    const geo = await getClientGeoCoords(4_000);
-    if (!geo) return;
-    const deviceId = await resolveLogoutDeviceId();
-    await authApi.softLogoutAudit({ deviceId, ...geo, reason });
-  })().catch(() => {});
-  await Promise.race([work, new Promise<void>((r) => setTimeout(r, 5_000))]);
-}
-
-/**
  * Idle timeout — soft-lock to Login without revoking the server session.
  * Does not change Profile Fingerprint / PIN toggles — Login respects those settings.
  */
@@ -490,6 +520,7 @@ export const signOutIdle = createAsyncThunk<void>(
     const sessionUser = SecureStorage.getSessionUser<SessionUser>();
 
     if (peek && sessionUser) {
+      // Await audit before lock/invalidate so axios still has a usable Bearer.
       await recordSoftLogoutLocation('idle');
       lockSessionForBiometricLogin();
       invalidateApiSession();

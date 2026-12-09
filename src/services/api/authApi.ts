@@ -93,15 +93,26 @@ export const authApi = {
 
   /**
    * Soft logout (idle timeout / Face ID lock) keeps the server session alive so the
-   * user can unlock again, so /auth/mobile/logout is NOT called. This stamps the
-   * logout location without revoking the session. Backend must expose this route.
+   * user can unlock again, so /auth/mobile/logout is NOT called. This stamps
+   * logout_time (coords optional) without revoking the session.
+   * Optional axios config lets callers pass Bearer from a peeked token when the
+   * biometric soft-lock already hides getAccessToken() from the interceptor.
    */
-  softLogoutAudit: (payload: {
-    deviceId: string;
-    latitude: number;
-    longitude: number;
-    reason: 'idle' | 'manual';
-  }) => apiClient.post('/auth/mobile/soft-logout', payload),
+  softLogoutAudit: (
+    payload: {
+      deviceId: string;
+      latitude?: number;
+      longitude?: number;
+      reason: 'idle' | 'manual';
+    },
+    config?: Parameters<typeof apiClient.post>[2],
+  ) => apiClient.post('/auth/mobile/soft-logout', {
+    deviceId: payload.deviceId,
+    reason: payload.reason,
+    ...(payload.latitude != null && payload.longitude != null
+      ? { latitude: payload.latitude, longitude: payload.longitude }
+      : {}),
+  }, config),
 
   /** Check whether the account has a PIN configured. */
   pinStatus: (mobileNumber: string) =>
