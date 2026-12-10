@@ -1,12 +1,10 @@
 /**
- * Wallet menu — balance card plus two tabs:
- *  1. Payment Gateway  (successful recharge history only)
- *  2. Wallet Transaction (wallet debits/credits)
- *
- * Both tabs page at 10 rows and append on scroll so the list can grow to all data.
+ * Wallet menu — balance card plus a single Recent Transaction feed.
+ * Merges Payment Gateway (recharge) + wallet ledger, dedupes shared txnRef,
+ * and lists success-only rows. Both APIs page at 10 and append on scroll.
  */
 
-import React, { useState, useCallback, useEffect, useRef } from "react";
+import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import {
   View,
   Text,
@@ -22,6 +20,7 @@ import {
   walletApi,
   mapWalletTransactionRow,
   mapRechargeTransactionRow,
+  mergeRecentWalletTransactions,
 } from "../../../services/api/walletApi";
 import { useAppSelector } from "../../../store";
 import {
@@ -50,13 +49,7 @@ import { useDashboardWallet } from "../hooks/useDashboardWallet";
 /** First paint and each scroll page — keep requests small for mobile. */
 const PAGE_SIZE = 10;
 
-type TabKey = "gateway" | "wallet";
 type FetchMode = "replace" | "append" | "refresh";
-
-const TABS: { key: TabKey; label: string }[] = [
-  { key: "gateway", label: "Payment Gateway" },
-  { key: "wallet", label: "Wallet Transaction" },
-];
 
 function TransactionDivider() {
   return <View style={styles.divider} />;
@@ -74,9 +67,15 @@ function statusPillVariant(
   return "neutral";
 }
 
-/** Payment Gateway tab lists settled top-ups only — hide pending/failed PG rows. */
-function isSuccessfulRecharge(item: WalletTransaction): boolean {
-  return statusPillVariant(item.status) === "success";
+/**
+ * Recent Transaction is success-only.
+ * Recharge must be SUCCESS/COMPLETED; wallet ledger keeps settled rows and
+ * drops explicit failures (many ledger rows have no txnStatus).
+ */
+function isSuccessfulTxn(item: WalletTransaction): boolean {
+  const variant = statusPillVariant(item.status);
+  if (item.source === "recharge") return variant === "success";
+  return variant !== "danger" && variant !== "warning";
 }
 
 /** Amount color: pending recharges must not look like settled success credits. */
@@ -108,7 +107,6 @@ export default function WalletScreen() {
   const canScopeByCustomerId = requiresAdminContextPicker(user?.roleKey);
   const canRecharge = canAccessRecharge(user?.roleKey);
 
-  const [activeTab, setActiveTab] = useState<TabKey>("gateway");
   const [walletTxns, setWalletTxns] = useState<WalletTransaction[]>([]);
   const [rechargeTxns, setRechargeTxns] = useState<WalletTransaction[]>([]);
   const [walletPage, setWalletPage] = useState(1);
@@ -153,7 +151,7 @@ export default function WalletScreen() {
     loadingMoreRef.current = false;
   };
 
-  /** Wallet Transaction tab — straight page append; no client status filter. */
+  /** Wallet ledger page — success filter applied when merging into the feed. */
   const fetchWalletPage = useCallback(
     async (page: number, mode: FetchMode) => {
       const { data } = await walletApi.getTransactions({
@@ -177,7 +175,7 @@ export default function WalletScreen() {
   );
 
   /**
-   * Payment Gateway — success-only. Because failures are dropped client-side,
+   * Recharge feed — success-only. Because failures are dropped client-side,
    * keep walking API pages until we collect a usable batch or the feed ends.
    */
   const fetchRechargePage = useCallback(
@@ -198,7 +196,7 @@ export default function WalletScreen() {
         const total = data.count ?? 0;
         const successRows = rawRows
           .map(mapRechargeTransactionRow)
-          .filter(isSuccessfulRecharge);
+          .filter(isSuccessfulTxn);
 
         accumulated = [...accumulated, ...successRows];
         exhausted =
@@ -219,7 +217,7 @@ export default function WalletScreen() {
     [scopeParams],
   );
 
-  /** Initial / pull-to-refresh — reset both tabs from page 1. */
+  /** Initial / pull-to-refresh — reset both feeds from page 1. */
   const fetchBothFirstPages = useCallback(
     async (mode: Exclude<FetchMode, "append"> = "replace") => {
       if (needsCustomerScope && !customerId) return;
@@ -253,33 +251,27 @@ export default function WalletScreen() {
     await Promise.all([refetchWallet(true), fetchBothFirstPages("refresh")]);
   }, [refetchWallet, fetchBothFirstPages]);
 
+  /** Append the next page from every feed that still has data. */
   const handleLoadMore = useCallback(async () => {
     if (txnsLoading || refreshing || loadingMoreRef.current) return;
+    if (!walletHasMore && !rechargeHasMore) return;
 
-    if (activeTab === "gateway") {
-      if (!rechargeHasMore) return;
-      beginFetch("append");
-      try {
-        await fetchRechargePage(rechargePage + 1, "append");
-      } catch {
-        /* keep existing rows; user can retry by scrolling again */
-      } finally {
-        endFetch();
-      }
-      return;
-    }
-
-    if (!walletHasMore) return;
     beginFetch("append");
     try {
-      await fetchWalletPage(walletPage + 1, "append");
+      const tasks: Promise<void>[] = [];
+      if (walletHasMore) {
+        tasks.push(fetchWalletPage(walletPage + 1, "append"));
+      }
+      if (rechargeHasMore) {
+        tasks.push(fetchRechargePage(rechargePage + 1, "append"));
+      }
+      await Promise.all(tasks);
     } catch {
       /* keep existing rows; user can retry by scrolling again */
     } finally {
       endFetch();
     }
   }, [
-    activeTab,
     fetchRechargePage,
     fetchWalletPage,
     rechargeHasMore,
@@ -290,72 +282,77 @@ export default function WalletScreen() {
     walletPage,
   ]);
 
-  const handleSelectTab = useCallback((tab: TabKey) => {
-    setActiveTab(tab);
-    // Menu options differ per tab — close so the user reopens for the new feed.
-    setShowExportMenu(false);
-  }, []);
-
   /**
-   * Excel-only download for the selected tab:
-   *  - Payment Gateway → recharge Excel (success-only via yapStatus)
-   *  - Wallet Transaction → ledger Excel
+   * Excel downloads for both source APIs — list is merged, so expose both files.
    */
-  const handleExportExcel = useCallback(async () => {
-    if (needsCustomerScope && !customerId) {
-      Alert.alert(
-        "Select a customer",
-        "Choose a customer on Dashboard before exporting wallet data.",
-      );
-      return;
-    }
-    if (exporting) return;
+  const handleExportExcel = useCallback(
+    async (source: "wallet" | "recharge") => {
+      if (needsCustomerScope && !customerId) {
+        Alert.alert(
+          "Select a customer",
+          "Choose a customer on Dashboard before exporting wallet data.",
+        );
+        return;
+      }
+      if (exporting) return;
 
-    setShowExportMenu(false);
-    setExporting(true);
+      setShowExportMenu(false);
+      setExporting(true);
 
-    const scoped = scopeParams();
-    const excelMime =
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+      const scoped = scopeParams();
+      const excelMime =
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-    try {
-      if (activeTab === "gateway") {
-        // Gateway list is success-only; keep the export aligned with that filter.
-        const response = await walletApi.exportRechargesExcel({
-          ...scoped,
-          yapStatus: "SUCCESS",
-        });
-        const filename = "Payment_Gateway_transactions.xlsx";
+      try {
+        if (source === "recharge") {
+          // Align export with the success-only Recent Transaction filter.
+          const response = await walletApi.exportRechargesExcel({
+            ...scoped,
+            yapStatus: "SUCCESS",
+          });
+          const filename = "Payment_Gateway_transactions.xlsx";
+          const location = await downloadBinaryFile(
+            response.data,
+            filename,
+            excelMime,
+          );
+          notifyBinaryFileExportResult(filename, location);
+          return;
+        }
+
+        const response = await walletApi.exportTransactionsExcel(scoped);
+        const filename = "Wallet_transactions.xlsx";
         const location = await downloadBinaryFile(
           response.data,
           filename,
           excelMime,
         );
         notifyBinaryFileExportResult(filename, location);
-        return;
+      } catch {
+        Alert.alert(
+          "Export failed",
+          "Could not export Excel file. Please try again.",
+        );
+      } finally {
+        setExporting(false);
       }
+    },
+    [customerId, exporting, needsCustomerScope, scopeParams],
+  );
 
-      const response = await walletApi.exportTransactionsExcel(scoped);
-      const filename = "Wallet_transactions.xlsx";
-      const location = await downloadBinaryFile(
-        response.data,
-        filename,
-        excelMime,
-      );
-      notifyBinaryFileExportResult(filename, location);
-    } catch {
-      Alert.alert(
-        "Export failed",
-        "Could not export Excel file. Please try again.",
-      );
-    } finally {
-      setExporting(false);
-    }
-  }, [activeTab, customerId, exporting, needsCustomerScope, scopeParams]);
+  const recentTxns = useMemo(
+    () =>
+      mergeRecentWalletTransactions(
+        walletTxns.filter(isSuccessfulTxn),
+        rechargeTxns.filter(isSuccessfulTxn),
+      ),
+    [walletTxns, rechargeTxns],
+  );
 
   const renderTxn = ({ item }: { item: WalletTransaction }) => {
     const tone = amountTone(item);
-    const showStatus = Boolean(item.status);
+    // Success-only feed — still gate the pill so blank wallet statuses stay clean.
+    const showStatus = statusPillVariant(item.status) === "success";
 
     return (
       <View style={styles.txnRow}>
@@ -387,7 +384,7 @@ export default function WalletScreen() {
             {showStatus ? (
               <StatusPill
                 label={String(item.status)}
-                variant={statusPillVariant(item.status)}
+                variant="success"
                 small
               />
             ) : null}
@@ -412,30 +409,7 @@ export default function WalletScreen() {
 
   const isLoading = walletLoading || txnsLoading;
   const isRefreshing = walletRefreshing || refreshing;
-  const data = activeTab === "gateway" ? rechargeTxns : walletTxns;
-  const hasMore = activeTab === "gateway" ? rechargeHasMore : walletHasMore;
-
-  const tabBar = (
-    <View style={styles.tabBar}>
-      {TABS.map((tab) => {
-        const active = tab.key === activeTab;
-        return (
-          <TouchableOpacity
-            key={tab.key}
-            style={[styles.tabBtn, active && styles.tabBtnActive]}
-            onPress={() => handleSelectTab(tab.key)}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.tabText, active && styles.tabTextActive]}>
-              {tab.label}
-            </Text>
-          </TouchableOpacity>
-        );
-      })}
-    </View>
-  );
-
-  const exportIconColor = showExportMenu ? Colors.infoLight : Colors.blue;
+  const hasMore = walletHasMore || rechargeHasMore;
 
   const listHeader = (
     <>
@@ -464,9 +438,11 @@ export default function WalletScreen() {
         </>
       )}
 
-      {tabBar}
+      <Text style={styles.sectionTitle}>Recent Transaction</Text>
     </>
   );
+
+  const exportIconColor = showExportMenu ? Colors.infoLight : Colors.blue;
 
   return (
     <LiquidBackground>
@@ -479,11 +455,7 @@ export default function WalletScreen() {
             onPress={() => setShowExportMenu((open) => !open)}
             activeOpacity={0.85}
             accessibilityRole="button"
-            accessibilityLabel={
-              activeTab === "gateway"
-                ? "Download payment gateway data"
-                : "Download wallet transaction data"
-            }
+            accessibilityLabel="Download recent transaction data"
           >
             {exporting ? (
               <ActivityIndicator size="small" color={exportIconColor} />
@@ -494,22 +466,29 @@ export default function WalletScreen() {
         }
       />
 
-      {/* Both tabs export Excel only. */}
       {showExportMenu ? (
         <View style={styles.exportMenu}>
           <TouchableOpacity
             style={styles.exportOption}
-            onPress={handleExportExcel}
+            onPress={() => handleExportExcel("wallet")}
           >
-            <Text style={styles.exportOptionText}>Export Excel</Text>
+            <Text style={styles.exportOptionText}>Export Wallet Excel</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.exportOption}
+            onPress={() => handleExportExcel("recharge")}
+          >
+            <Text style={styles.exportOptionText}>
+              Export Payment Gateway Excel
+            </Text>
           </TouchableOpacity>
         </View>
       ) : null}
 
       <FlatList
-        data={data}
+        data={recentTxns}
         keyExtractor={(t, i) =>
-          `${activeTab}-${t.source ?? "wallet"}-${t.referenceNo || t.transactionDate}-${t.id}-${i}`
+          `${t.source ?? "wallet"}-${t.referenceNo || t.transactionDate}-${t.id}-${i}`
         }
         renderItem={renderTxn}
         refreshControl={
@@ -528,14 +507,7 @@ export default function WalletScreen() {
               ))}
             </View>
           ) : (
-            <EmptyState
-              title={
-                activeTab === "gateway"
-                  ? "No successful payment gateway transactions"
-                  : "No wallet transactions"
-              }
-              icon="💳"
-            />
+            <EmptyState title="No recent transactions" icon="💳" />
           )
         }
         ListFooterComponent={
@@ -547,7 +519,7 @@ export default function WalletScreen() {
         }
         // Skip load-more while the first page is empty/loading to avoid double fetches.
         onEndReached={
-          !isLoading && data.length > 0 && hasMore
+          !isLoading && recentTxns.length > 0 && hasMore
             ? handleLoadMore
             : undefined
         }
@@ -585,6 +557,14 @@ const styles = StyleSheet.create({
     padding: Spacing[3],
   },
   errorText: { color: Colors.dangerLight, fontSize: FontSize.sm },
+  sectionTitle: {
+    fontSize: FontSize.base,
+    fontWeight: "700",
+    color: Colors.white,
+    marginHorizontal: Spacing[4],
+    marginTop: Spacing[4],
+    marginBottom: Spacing[2],
+  },
   footerLoader: {
     paddingVertical: Spacing[4],
     alignItems: "center",
@@ -620,37 +600,6 @@ const styles = StyleSheet.create({
     fontSize: FontSize.sm,
     fontWeight: "700",
     color: Colors.infoLight,
-  },
-
-  /* Tabs */
-  tabBar: {
-    flexDirection: "row",
-    marginHorizontal: Spacing[4],
-    marginTop: Spacing[3],
-    marginBottom: Spacing[2],
-    padding: 4,
-    borderRadius: 12,
-    backgroundColor: "rgba(255,255,255,0.06)",
-    borderWidth: 1,
-    borderColor: Colors.divider,
-  },
-  tabBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 9,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  tabBtnActive: {
-    backgroundColor: Colors.blue,
-  },
-  tabText: {
-    fontSize: FontSize.sm,
-    fontWeight: "600",
-    color: Colors.text.secondary,
-  },
-  tabTextActive: {
-    color: Colors.white,
   },
 
   txnRow: {

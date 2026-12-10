@@ -55,6 +55,11 @@ export interface RechargeTransactionRow {
   id?: number;
   orderId?: string;
   pgTransactionId?: string;
+  /**
+   * YAP wallet credit id — matches wallet ledger `txnRefNo` when both APIs
+   * record the same successful top-up (used to dedupe Recent Transaction).
+   */
+  yapTxnId?: string;
   amount?: string | number;
   createdDate?: string;
   yapStatus?: string;
@@ -262,19 +267,43 @@ export function mapRechargeTransactionRow(
     amount: Number(row.amount) || 0,
     description: baseDesc,
     transactionDate: row.createdDate ?? '',
-    referenceNo: row.orderId ?? row.pgTransactionId ?? '',
+    // yapTxnId aligns with wallet txnRefNo — orderId alone would miss the cross-API match.
+    referenceNo: String(row.yapTxnId ?? '').trim(),
     balance: 0,
     source: 'recharge',
     status,
   };
 }
 
-/** Merges wallet + recharge feeds and sorts newest transaction first. */
+/**
+ * Merges wallet + recharge feeds for the Wallet menu Recent Transaction list.
+ * Dedupe key: wallet `txnRefNo` ↔ recharge `yapTxnId` (both mapped to referenceNo).
+ * Prefer the wallet ledger row — it carries balance and debit/credit detail.
+ */
 export function mergeRecentWalletTransactions(
   walletRows: WalletTransaction[],
   rechargeRows: WalletTransaction[],
 ): WalletTransaction[] {
-  return [...walletRows, ...rechargeRows].sort((a, b) => {
+  const seenRefs = new Set<string>();
+  const deduped: WalletTransaction[] = [];
+
+  // Seed with wallet rows first so a later matching recharge is dropped.
+  for (const row of walletRows) {
+    const key = String(row.referenceNo ?? '').trim();
+    if (key) seenRefs.add(key);
+    deduped.push(row);
+  }
+
+  for (const row of rechargeRows) {
+    // referenceNo here is yapTxnId — skip when it already appears as wallet txnRefNo.
+    const key = String(row.referenceNo ?? '').trim();
+    // Empty yapTxnId cannot be matched to a ledger row — keep the recharge entry.
+    if (key && seenRefs.has(key)) continue;
+    if (key) seenRefs.add(key);
+    deduped.push(row);
+  }
+
+  return deduped.sort((a, b) => {
     const timeA = Date.parse(a.transactionDate) || 0;
     const timeB = Date.parse(b.transactionDate) || 0;
     return timeB - timeA;

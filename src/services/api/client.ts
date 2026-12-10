@@ -21,7 +21,7 @@ const MOBILE_CLIENT_HEADERS = {
   'X-App-Platform': 'mobile',
   'X-Device-Platform': Platform.OS === 'ios' ? 'ios' : 'android',
   'X-App-Version':
-    (typeof process !== 'undefined' && process.env?.KARINS_APP_VERSION) || '2.1.16',
+    (typeof process !== 'undefined' && process.env?.KARINS_APP_VERSION) || '2.1.17',
 } as const;
 
 // Queue of requests waiting for token refresh

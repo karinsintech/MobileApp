@@ -4,6 +4,10 @@
  * iOS has no public Downloads equivalent — open the system Share sheet from a
  * cache temp file so the user can Save to Files / Mail / etc. without a silent download.
  *
+ * All Excel/PDF screens (toll, wallet, vehicles, reports) call downloadBinaryFile,
+ * so iOS share timing/cleanup fixes here apply app-wide — including large
+ * date-filtered exports that take longer than the default range.
+ *
  * On RN 0.86 bridgeless, legacy NativeModules.FileDownload is not callable
  * ("undefined is not a function") — TurboModuleRegistry is required.
  *
@@ -13,7 +17,12 @@
 
 /* eslint-disable no-bitwise */
 
-import { Alert, PermissionsAndroid, Platform } from 'react-native';
+import {
+  Alert,
+  InteractionManager,
+  PermissionsAndroid,
+  Platform,
+} from 'react-native';
 import RNFS from 'react-native-fs';
 import Share from 'react-native-share';
 import NativeFileDownload from '../../specs/NativeFileDownload';
@@ -23,6 +32,18 @@ const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345
 /** Leftover private-sandbox exports from older share-sheet builds (not public Downloads). */
 const LEGACY_EXPORT_DIR = `${RNFS.DocumentDirectoryPath}/exports`;
 const EXPORT_RETENTION_DAYS = 7;
+
+/**
+ * Give UIActivityViewController time after a long export fetch — presenting
+ * immediately when axios resolves often fails on iOS (no sheet / silent error).
+ */
+const IOS_SHARE_PRESENT_DELAY_MS = 400;
+
+/**
+ * Share targets may still read the staged file after Share.open resolves.
+ * Deleting in finally broke Save to Files for larger filtered exports.
+ */
+const IOS_SHARE_FILE_CLEANUP_MS = 60_000;
 
 /**
  * Deletes aged files under the old app-private exports folder.
@@ -171,6 +192,24 @@ async function writeFileOverwrite(path: string, base64: string): Promise<void> {
   await RNFS.writeFile(path, base64, 'base64');
 }
 
+/** Wait until RN finishes transitions, then a short beat before native share. */
+function waitForIosSharePresentation(): Promise<void> {
+  return new Promise((resolve) => {
+    InteractionManager.runAfterInteractions(() => {
+      setTimeout(resolve, IOS_SHARE_PRESENT_DELAY_MS);
+    });
+  });
+}
+
+/** Best-effort delayed unlink — share extensions may still be reading the file. */
+function scheduleIosShareFileCleanup(path: string): void {
+  setTimeout(() => {
+    RNFS.exists(path)
+      .then((exists) => (exists ? RNFS.unlink(path) : undefined))
+      .catch(() => undefined);
+  }, IOS_SHARE_FILE_CLEANUP_MS);
+}
+
 /** Pre-Android 10 still needs WRITE_EXTERNAL_STORAGE for public Downloads. */
 async function ensureLegacyWritePermission(): Promise<void> {
   if (Platform.OS !== 'android' || Platform.Version >= 29) return;
@@ -228,6 +267,10 @@ export async function downloadBinaryFile(
   const path = `${RNFS.CachesDirectoryPath}/${safeName}`;
   await writeFileOverwrite(path, base64);
 
+  // Long filtered-date exports resolve after heavy JS/network work; wait so the
+  // root VC can present UIActivityViewController reliably on iOS.
+  await waitForIosSharePresentation();
+
   try {
     // failOnCancel: user dismissing the sheet is not a failed export.
     await Share.open({
@@ -237,14 +280,8 @@ export async function downloadBinaryFile(
       failOnCancel: false,
     });
   } finally {
-    // Best-effort cleanup so repeated exports do not fill Caches.
-    try {
-      if (await RNFS.exists(path)) {
-        await RNFS.unlink(path);
-      }
-    } catch {
-      // Ignore cleanup failures — OS will eventually reclaim cache.
-    }
+    // Do not unlink immediately — Save to Files / Mail still need the bytes.
+    scheduleIosShareFileCleanup(path);
   }
 
   return null;

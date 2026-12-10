@@ -279,6 +279,10 @@ export interface WalletTransaction {
   description: string;
   vehicleNo?: string;
   transactionDate: string;
+  /**
+   * Cross-API match key for Recent Transaction dedupe:
+   * wallet ledger → txnRefNo; recharge → yapTxnId.
+   */
   referenceNo: string;
   balance: number;
   /** Which ledger this row came from when the list merges wallet + recharge feeds. */
