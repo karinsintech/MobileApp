@@ -25,7 +25,8 @@ export interface TollParams {
   showAllTxn?: boolean;
 }
 
-export type TollExportParams = Omit<TollParams, 'pageNo' | 'pageSize' | 'period'>;
+// pageNo/pageSize allowed so recent-landing export can mirror the last-N list window.
+export type TollExportParams = Omit<TollParams, 'period'>;
 
 // Raw row as returned by the toll ledger endpoint. Field names and numeric
 // types differ from the UI's TollTransaction, so the screen maps before render.

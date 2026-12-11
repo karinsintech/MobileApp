@@ -71,11 +71,11 @@ type DateFilter =
 
 type DatePresetOption = {
   label: string;
-  value: "none" | PresetRange;
+  value: PresetRange;
 };
 
+// No "Default"/"Last 10" chip — landing state (mode none) silently loads recent rows.
 const PRESET_PERIODS: DatePresetOption[] = [
-  { label: "Default", value: "none" },
   { label: "Today", value: "today" },
   { label: "Yesterday", value: "yesterday" },
   { label: "Last 7 Days", value: "last7" },
@@ -103,6 +103,8 @@ const SEARCH_TYPES: {
 ];
 
 const PAGE_SIZE = 100;
+/** Unfiltered list landing: newest N rows only (matches tollApi.getRecentTransactions). */
+const RECENT_PAGE_SIZE = 10;
 /** Wait for typing to settle before applying Vehicle / Plaza / RRN filter. */
 const SEARCH_DEBOUNCE_MS = 350;
 
@@ -168,14 +170,25 @@ function buildListParams(
     };
   }
 
-  // No date filter: allow the backend to apply its default behaviour.
+  // No date filter + no search: land on the newest N rows (not a full period dump).
   if (dateFilter.mode === "none") {
+    if (term) {
+      return {
+        ...searchParam,
+        ...typeParam,
+        ...customerParam,
+        pageNo,
+        pageSize: PAGE_SIZE,
+      };
+    }
+
     return {
-      ...searchParam,
+      showAllTxn: true,
+      tollReaderDateTimeSort: "descend",
       ...typeParam,
       ...customerParam,
-      pageNo,
-      pageSize: PAGE_SIZE,
+      pageNo: 1,
+      pageSize: RECENT_PAGE_SIZE,
     };
   }
 
@@ -190,6 +203,32 @@ function buildListParams(
   };
 }
 
+/**
+ * Build a valid from/to window from the on-screen recent rows.
+ * Export must never send showAllTxn without dates — backend Excel titles use
+ * moment(from/to) and print the literal "Invalid date" when those are null.
+ */
+function recentExportDateBounds(
+  rows: Array<{ txnDateTime?: string | null }>,
+): { fromDate: string; toDate: string } {
+  const parsed = rows
+    .map((row) => dayjs(row.txnDateTime))
+    .filter((d) => d.isValid())
+    .sort((a, b) => a.valueOf() - b.valueOf());
+
+  if (parsed.length === 0) {
+    return {
+      fromDate: dayjs().startOf("day").format("YYYY-MM-DD HH:mm"),
+      toDate: dayjs().endOf("day").format("YYYY-MM-DD HH:mm"),
+    };
+  }
+
+  return {
+    fromDate: parsed[0].startOf("minute").format("YYYY-MM-DD HH:mm"),
+    toDate: parsed[parsed.length - 1].endOf("minute").format("YYYY-MM-DD HH:mm"),
+  };
+}
+
 function buildExportParams(
   dateFilter: DateFilter,
   searchType: SearchType,
@@ -197,6 +236,7 @@ function buildExportParams(
   vehicleScoped = false,
   txnType: TollTxnTypeValue = "",
   customerId?: number,
+  recentRows: Array<{ txnDateTime?: string | null }> = [],
 ): TollExportParams {
   const base = buildListParams(
     dateFilter,
@@ -209,6 +249,10 @@ function buildExportParams(
   );
 
   const exportParams = { ...base };
+  const isRecentLanding =
+    dateFilter.mode === "none" &&
+    !vehicleScoped &&
+    !normalizeSearchTerm(search, searchType);
 
   delete exportParams.pageNo;
   delete exportParams.pageSize;
@@ -219,9 +263,15 @@ function buildExportParams(
     exportParams.toDate = dateFilter.toDate;
   } else if (dateFilter.mode === "preset") {
     exportParams.dateRange = dateFilter.dateRange;
+  } else if (isRecentLanding) {
+    // Mobile-only: map last-N list rows to a real from/to so Excel headers stay valid.
+    // Do not send showAllTxn — that path leaves dates null on the server.
+    delete exportParams.showAllTxn;
+    delete exportParams.tollReaderDateTimeSort;
+    const bounds = recentExportDateBounds(recentRows);
+    exportParams.fromDate = bounds.fromDate;
+    exportParams.toDate = bounds.toDate;
   }
-
-  // If mode is 'none', don't send dateRange or fromDate/toDate.
 
   return exportParams as TollExportParams;
 }
@@ -286,6 +336,12 @@ export default function TollTransactionsScreen() {
 
     return `${from} – ${to}`;
   }, [dateFilter]);
+
+  // Landing chip without search: capped recent rows — do not page through full history.
+  const isRecentLanding =
+    dateFilter.mode === "none" &&
+    !vehicleScoped &&
+    !normalizeSearchTerm(search, searchType);
 
   const fetchData = useCallback(
     async (pg = 1, isRefresh = false) => {
@@ -469,7 +525,7 @@ export default function TollTransactionsScreen() {
     setTxnTypeOpen(false);
     setCustomRange(null);
 
-    // Reset to backend default behaviour, matching the web report.
+    // Reset to the recent landing list (last 10), not a calendar preset.
     setDateFilter({ mode: "none" });
   };
 
@@ -494,6 +550,7 @@ export default function TollTransactionsScreen() {
       vehicleScoped,
       txnType,
       scopedCustomerId,
+      txns,
     );
 
     setShowExportMenu(false);
@@ -627,25 +684,18 @@ export default function TollTransactionsScreen() {
           keyExtractor={(p) => p.value}
           renderItem={({ item }) => {
             const isActive =
-              item.value === "none"
-                ? dateFilter.mode === "none"
-                : dateFilter.mode === "preset" &&
-                  dateFilter.dateRange === item.value;
+              dateFilter.mode === "preset" &&
+              dateFilter.dateRange === item.value;
 
             return (
               <TouchableOpacity
                 style={[styles.chip, isActive && styles.chipActive]}
                 onPress={() => {
                   setVehicleScoped(false);
-
-                  if (item.value === "none") {
-                    setDateFilter({ mode: "none" });
-                  } else {
-                    setDateFilter({
-                      mode: "preset",
-                      dateRange: item.value,
-                    });
-                  }
+                  setDateFilter({
+                    mode: "preset",
+                    dateRange: item.value,
+                  });
                 }}
               >
                 <Text
@@ -774,12 +824,14 @@ export default function TollTransactionsScreen() {
           <Text style={styles.clearBtnText}>Clear</Text>
         </TouchableOpacity>
 
-        {!loading && total > 0 && (
+        {!loading && (isRecentLanding ? txns.length > 0 : total > 0) && (
           <View style={styles.summaryBar}>
             <Text style={styles.summaryText}>
-              {normalizeSearchTerm(search, searchType)
-                ? `${total.toLocaleString("en-IN")} matching`
-                : `${total.toLocaleString("en-IN")} transactions`}
+              {isRecentLanding
+                ? `Last ${txns.length} transactions`
+                : normalizeSearchTerm(search, searchType)
+                  ? `${total.toLocaleString("en-IN")} matching`
+                  : `${total.toLocaleString("en-IN")} transactions`}
             </Text>
           </View>
         )}
@@ -805,6 +857,8 @@ export default function TollTransactionsScreen() {
             />
           }
           onEndReached={() => {
+            // Recent landing is a fixed window — paging would pull older history.
+            if (isRecentLanding) return;
             // Paginate the same server filter set — never auto-scan unfiltered pages.
             if (
               !loading &&

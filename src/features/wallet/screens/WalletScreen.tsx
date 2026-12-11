@@ -1,10 +1,10 @@
 /**
  * Wallet menu — balance card plus a single Recent Transaction feed.
- * Merges Payment Gateway (recharge) + wallet ledger, dedupes shared txnRef,
- * and lists success-only rows. Both APIs page at 10 and append on scroll.
+ * List + Excel both use the mobile-only combined backend APIs (success filter,
+ * txnRefNo↔yapTxnId dedupe). Web keeps separate wallet/recharge endpoints.
  */
 
-import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -16,12 +16,7 @@ import {
   Alert,
 } from "react-native";
 import { useNavigation } from "@react-navigation/native";
-import {
-  walletApi,
-  mapWalletTransactionRow,
-  mapRechargeTransactionRow,
-  mergeRecentWalletTransactions,
-} from "../../../services/api/walletApi";
+import { walletApi } from "../../../services/api/walletApi";
 import { useAppSelector } from "../../../store";
 import {
   LiquidBackground,
@@ -67,17 +62,6 @@ function statusPillVariant(
   return "neutral";
 }
 
-/**
- * Recent Transaction is success-only.
- * Recharge must be SUCCESS/COMPLETED; wallet ledger keeps settled rows and
- * drops explicit failures (many ledger rows have no txnStatus).
- */
-function isSuccessfulTxn(item: WalletTransaction): boolean {
-  const variant = statusPillVariant(item.status);
-  if (item.source === "recharge") return variant === "success";
-  return variant !== "danger" && variant !== "warning";
-}
-
 /** Amount color: pending recharges must not look like settled success credits. */
 function amountTone(item: WalletTransaction): "cr" | "dr" | "pending" {
   if (item.transactionType === "DR") return "dr";
@@ -107,12 +91,9 @@ export default function WalletScreen() {
   const canScopeByCustomerId = requiresAdminContextPicker(user?.roleKey);
   const canRecharge = canAccessRecharge(user?.roleKey);
 
-  const [walletTxns, setWalletTxns] = useState<WalletTransaction[]>([]);
-  const [rechargeTxns, setRechargeTxns] = useState<WalletTransaction[]>([]);
-  const [walletPage, setWalletPage] = useState(1);
-  const [rechargePage, setRechargePage] = useState(1);
-  const [walletHasMore, setWalletHasMore] = useState(true);
-  const [rechargeHasMore, setRechargeHasMore] = useState(true);
+  const [recentTxns, setRecentTxns] = useState<WalletTransaction[]>([]);
+  const [pageNo, setPageNo] = useState(1);
+  const [hasMore, setHasMore] = useState(true);
   const [txnsLoading, setTxnsLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -121,16 +102,11 @@ export default function WalletScreen() {
 
   // FlatList can fire onEndReached twice before React state flips — guard with a ref.
   const loadingMoreRef = useRef(false);
-  const walletCountRef = useRef(0);
-  const rechargeCountRef = useRef(0);
+  const txnCountRef = useRef(0);
 
   useEffect(() => {
-    walletCountRef.current = walletTxns.length;
-  }, [walletTxns.length]);
-
-  useEffect(() => {
-    rechargeCountRef.current = rechargeTxns.length;
-  }, [rechargeTxns.length]);
+    txnCountRef.current = recentTxns.length;
+  }, [recentTxns.length]);
 
   const scopeParams = useCallback(() => {
     return canScopeByCustomerId && customerId ? { customerId } : {};
@@ -151,203 +127,116 @@ export default function WalletScreen() {
     loadingMoreRef.current = false;
   };
 
-  /** Wallet ledger page — success filter applied when merging into the feed. */
-  const fetchWalletPage = useCallback(
+  /** Combined Recent Transaction page — merge/dedupe already done on the backend. */
+  const fetchRecentPage = useCallback(
     async (page: number, mode: FetchMode) => {
-      const { data } = await walletApi.getTransactions({
+      const { data } = await walletApi.getCombinedRecentTransactions({
         pageNo: page,
         pageSize: PAGE_SIZE,
         ...scopeParams(),
       });
-      const rows = (data.rows ?? []).map(mapWalletTransactionRow);
+      const rows = (data.rows ?? []) as WalletTransaction[];
       const total = data.count ?? 0;
 
-      setWalletTxns((prev) => (mode === "append" ? [...prev, ...rows] : rows));
-      setWalletPage(page);
+      setRecentTxns((prev) => (mode === "append" ? [...prev, ...rows] : rows));
+      setPageNo(page);
       const nextLength =
-        mode === "append" ? walletCountRef.current + rows.length : rows.length;
-      // Prefer API count when present; otherwise stop once a short page arrives.
-      setWalletHasMore(
-        total > 0 ? nextLength < total : rows.length >= PAGE_SIZE,
-      );
+        mode === "append" ? txnCountRef.current + rows.length : rows.length;
+      setHasMore(total > 0 ? nextLength < total : rows.length >= PAGE_SIZE);
     },
     [scopeParams],
   );
 
-  /**
-   * Recharge feed — success-only. Because failures are dropped client-side,
-   * keep walking API pages until we collect a usable batch or the feed ends.
-   */
-  const fetchRechargePage = useCallback(
-    async (startPage: number, mode: FetchMode) => {
-      let sourcePage = startPage;
-      let accumulated: WalletTransaction[] = [];
-      let exhausted = false;
-      // First open: fill ~one screen of successes. Load-more: at least one more row.
-      const targetCount = mode === "append" ? 1 : PAGE_SIZE;
-
-      while (true) {
-        const { data } = await walletApi.getRecharges({
-          pageNo: sourcePage,
-          pageSize: PAGE_SIZE,
-          ...scopeParams(),
-        });
-        const rawRows = data.rows ?? [];
-        const total = data.count ?? 0;
-        const successRows = rawRows
-          .map(mapRechargeTransactionRow)
-          .filter(isSuccessfulTxn);
-
-        accumulated = [...accumulated, ...successRows];
-        exhausted =
-          rawRows.length === 0 ||
-          rawRows.length < PAGE_SIZE ||
-          (total > 0 && sourcePage * PAGE_SIZE >= total);
-
-        if (exhausted || accumulated.length >= targetCount) break;
-        sourcePage += 1;
-      }
-
-      setRechargeTxns((prev) =>
-        mode === "append" ? [...prev, ...accumulated] : accumulated,
-      );
-      setRechargePage(sourcePage);
-      setRechargeHasMore(!exhausted);
-    },
-    [scopeParams],
-  );
-
-  /** Initial / pull-to-refresh — reset both feeds from page 1. */
-  const fetchBothFirstPages = useCallback(
+  /** Initial / pull-to-refresh — reset the combined feed from page 1. */
+  const fetchFirstPage = useCallback(
     async (mode: Exclude<FetchMode, "append"> = "replace") => {
-      if (needsCustomerScope && !customerId) return;
+      // Admin/staff must pick a customer first — clear the feed and stop the spinner.
+      if (needsCustomerScope && !customerId) {
+        setRecentTxns([]);
+        setHasMore(false);
+        setPageNo(1);
+        setTxnsLoading(false);
+        setRefreshing(false);
+        return;
+      }
       beginFetch(mode);
 
       try {
-        await Promise.all([
-          fetchWalletPage(1, mode),
-          fetchRechargePage(1, mode),
-        ]);
+        await fetchRecentPage(1, mode);
       } catch {
-        setWalletTxns([]);
-        setRechargeTxns([]);
-        setWalletHasMore(false);
-        setRechargeHasMore(false);
-        setWalletPage(1);
-        setRechargePage(1);
+        setRecentTxns([]);
+        setHasMore(false);
+        setPageNo(1);
       } finally {
         endFetch();
       }
     },
-    [customerId, fetchRechargePage, fetchWalletPage, needsCustomerScope],
+    [customerId, fetchRecentPage, needsCustomerScope],
   );
 
   useEffect(() => {
-    fetchBothFirstPages("replace");
-  }, [fetchBothFirstPages]);
+    fetchFirstPage("replace");
+  }, [fetchFirstPage]);
 
   const handleRefresh = useCallback(async () => {
-    // fetchBothFirstPages("refresh") owns the list refreshing flag via begin/endFetch.
-    await Promise.all([refetchWallet(true), fetchBothFirstPages("refresh")]);
-  }, [refetchWallet, fetchBothFirstPages]);
+    // fetchFirstPage("refresh") owns the list refreshing flag via begin/endFetch.
+    await Promise.all([refetchWallet(true), fetchFirstPage("refresh")]);
+  }, [refetchWallet, fetchFirstPage]);
 
-  /** Append the next page from every feed that still has data. */
   const handleLoadMore = useCallback(async () => {
     if (txnsLoading || refreshing || loadingMoreRef.current) return;
-    if (!walletHasMore && !rechargeHasMore) return;
+    if (!hasMore) return;
 
     beginFetch("append");
     try {
-      const tasks: Promise<void>[] = [];
-      if (walletHasMore) {
-        tasks.push(fetchWalletPage(walletPage + 1, "append"));
-      }
-      if (rechargeHasMore) {
-        tasks.push(fetchRechargePage(rechargePage + 1, "append"));
-      }
-      await Promise.all(tasks);
+      await fetchRecentPage(pageNo + 1, "append");
     } catch {
       /* keep existing rows; user can retry by scrolling again */
     } finally {
       endFetch();
     }
-  }, [
-    fetchRechargePage,
-    fetchWalletPage,
-    rechargeHasMore,
-    rechargePage,
-    refreshing,
-    txnsLoading,
-    walletHasMore,
-    walletPage,
-  ]);
+  }, [fetchRecentPage, hasMore, pageNo, refreshing, txnsLoading]);
 
   /**
-   * Excel downloads for both source APIs — list is merged, so expose both files.
+   * Single combined Excel — same merge/dedupe/success rules as Recent Transaction.
+   * Backend endpoint is mobile-only; web still uses separate wallet/recharge exports.
    */
-  const handleExportExcel = useCallback(
-    async (source: "wallet" | "recharge") => {
-      if (needsCustomerScope && !customerId) {
-        Alert.alert(
-          "Select a customer",
-          "Choose a customer on Dashboard before exporting wallet data.",
-        );
-        return;
-      }
-      if (exporting) return;
+  const handleExportExcel = useCallback(async () => {
+    if (needsCustomerScope && !customerId) {
+      Alert.alert(
+        "Select a customer",
+        "Choose a customer on Dashboard before exporting wallet data.",
+      );
+      return;
+    }
+    if (exporting) return;
 
-      setShowExportMenu(false);
-      setExporting(true);
+    setShowExportMenu(false);
+    setExporting(true);
 
-      const scoped = scopeParams();
-      const excelMime =
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const excelMime =
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-      try {
-        if (source === "recharge") {
-          // Align export with the success-only Recent Transaction filter.
-          const response = await walletApi.exportRechargesExcel({
-            ...scoped,
-            yapStatus: "SUCCESS",
-          });
-          const filename = "Payment_Gateway_transactions.xlsx";
-          const location = await downloadBinaryFile(
-            response.data,
-            filename,
-            excelMime,
-          );
-          notifyBinaryFileExportResult(filename, location);
-          return;
-        }
-
-        const response = await walletApi.exportTransactionsExcel(scoped);
-        const filename = "Wallet_transactions.xlsx";
-        const location = await downloadBinaryFile(
-          response.data,
-          filename,
-          excelMime,
-        );
-        notifyBinaryFileExportResult(filename, location);
-      } catch {
-        Alert.alert(
-          "Export failed",
-          "Could not export Excel file. Please try again.",
-        );
-      } finally {
-        setExporting(false);
-      }
-    },
-    [customerId, exporting, needsCustomerScope, scopeParams],
-  );
-
-  const recentTxns = useMemo(
-    () =>
-      mergeRecentWalletTransactions(
-        walletTxns.filter(isSuccessfulTxn),
-        rechargeTxns.filter(isSuccessfulTxn),
-      ),
-    [walletTxns, rechargeTxns],
-  );
+    try {
+      const response = await walletApi.exportCombinedRecentTransactionsExcel(
+        scopeParams(),
+      );
+      const filename = "Wallet_recent_transactions.xlsx";
+      const location = await downloadBinaryFile(
+        response.data,
+        filename,
+        excelMime,
+      );
+      notifyBinaryFileExportResult(filename, location);
+    } catch {
+      Alert.alert(
+        "Export failed",
+        "Could not export Excel file. Please try again.",
+      );
+    } finally {
+      setExporting(false);
+    }
+  }, [customerId, exporting, needsCustomerScope, scopeParams]);
 
   const renderTxn = ({ item }: { item: WalletTransaction }) => {
     const tone = amountTone(item);
@@ -409,7 +298,6 @@ export default function WalletScreen() {
 
   const isLoading = walletLoading || txnsLoading;
   const isRefreshing = walletRefreshing || refreshing;
-  const hasMore = walletHasMore || rechargeHasMore;
 
   const listHeader = (
     <>
@@ -470,17 +358,9 @@ export default function WalletScreen() {
         <View style={styles.exportMenu}>
           <TouchableOpacity
             style={styles.exportOption}
-            onPress={() => handleExportExcel("wallet")}
+            onPress={handleExportExcel}
           >
-            <Text style={styles.exportOptionText}>Export Wallet Excel</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.exportOption}
-            onPress={() => handleExportExcel("recharge")}
-          >
-            <Text style={styles.exportOptionText}>
-              Export Payment Gateway Excel
-            </Text>
+            <Text style={styles.exportOptionText}>Export Excel</Text>
           </TouchableOpacity>
         </View>
       ) : null}
@@ -565,96 +445,77 @@ const styles = StyleSheet.create({
     marginTop: Spacing[4],
     marginBottom: Spacing[2],
   },
-  footerLoader: {
-    paddingVertical: Spacing[4],
-    alignItems: "center",
-  },
-  iconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 8,
-    backgroundColor: Colors.glass.bg,
-    borderWidth: 1,
-    borderColor: Colors.glass.border,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  iconBtnActive: {
-    backgroundColor: Colors.infoBg,
-    borderColor: Colors.infoBorder,
-  },
-  exportMenu: {
-    marginHorizontal: Spacing[4],
-    marginBottom: Spacing[2],
-    backgroundColor: Colors.bg.d2,
-    borderWidth: 1,
-    borderColor: Colors.glass.border,
-    borderRadius: Radius.md,
-    overflow: "hidden",
-  },
-  exportOption: {
-    paddingHorizontal: Spacing[3],
-    paddingVertical: 12,
-  },
-  exportOptionText: {
-    fontSize: FontSize.sm,
-    fontWeight: "700",
-    color: Colors.infoLight,
-  },
-
   txnRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
     paddingHorizontal: Spacing[4],
     paddingVertical: 12,
   },
   txnIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
-    flexShrink: 0,
+    marginRight: 12,
   },
-  txnIconCr: {
-    backgroundColor: Colors.successBg,
-    borderWidth: 1,
-    borderColor: Colors.successBorder,
-  },
-  txnIconDr: {
-    backgroundColor: Colors.dangerBg,
-    borderWidth: 1,
-    borderColor: Colors.dangerBorder,
-  },
-  txnIconPending: {
-    backgroundColor: Colors.warningBg,
-    borderWidth: 1,
-    borderColor: Colors.warningBorder,
-  },
-  txnArrow: { fontSize: FontSize.xl, fontWeight: "700", color: Colors.white },
-  txnInfo: { flex: 1, gap: 2 },
-  txnDesc: { fontSize: FontSize.base, fontWeight: "600", color: Colors.white },
-  txnVehicle: {
+  txnIconCr: { backgroundColor: "rgba(34,197,94,0.18)" },
+  txnIconDr: { backgroundColor: "rgba(239,68,68,0.18)" },
+  txnIconPending: { backgroundColor: "rgba(245,158,11,0.18)" },
+  txnArrow: { fontSize: 16, color: Colors.white, fontWeight: "700" },
+  txnInfo: { flex: 1, minWidth: 0, marginRight: 8 },
+  txnDesc: {
     fontSize: FontSize.sm,
+    fontWeight: "600",
+    color: Colors.white,
+  },
+  txnVehicle: {
+    fontSize: FontSize.xs,
     color: Colors.text.secondary,
-    fontFamily: "monospace",
+    marginTop: 2,
   },
   txnMetaRow: {
     flexDirection: "row",
     alignItems: "center",
-    flexWrap: "wrap",
-    gap: 6,
-    marginTop: 2,
+    gap: 8,
+    marginTop: 4,
   },
-  txnDate: { fontSize: FontSize.xs, color: Colors.text.subtle },
-  txnAmount: { fontSize: FontSize.base, fontWeight: "700" },
-  txnAmtCr: { color: Colors.successLight },
+  txnDate: { fontSize: FontSize.xs, color: Colors.text.muted },
+  txnAmount: { fontSize: FontSize.sm, fontWeight: "700" },
+  txnAmtCr: { color: Colors.success },
   txnAmtDr: { color: Colors.dangerLight },
-  txnAmtPending: { color: Colors.warningLight },
+  txnAmtPending: { color: Colors.warning },
   divider: {
-    height: 1,
-    backgroundColor: Colors.divider,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "rgba(255,255,255,0.08)",
+    marginLeft: Spacing[4] + 36 + 12,
+  },
+  footerLoader: { paddingVertical: 16 },
+  iconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.md,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.08)",
+  },
+  iconBtnActive: { backgroundColor: "rgba(59,130,246,0.25)" },
+  exportMenu: {
     marginHorizontal: Spacing[4],
+    marginBottom: Spacing[2],
+    borderRadius: Radius.md,
+    overflow: "hidden",
+    backgroundColor: "rgba(15,23,42,0.92)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255,255,255,0.12)",
+  },
+  exportOption: {
+    paddingHorizontal: Spacing[4],
+    paddingVertical: 14,
+  },
+  exportOptionText: {
+    color: Colors.white,
+    fontSize: FontSize.sm,
+    fontWeight: "600",
   },
 });

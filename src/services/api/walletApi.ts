@@ -1,7 +1,8 @@
 /**
  * Wallet API — balance, ledger, recharge checkout, and export helpers.
- * Wallet menu merges ledger + recharge for Recent Transactions; the Wallet
- * Transaction Report uses getTransactions only (web parity).
+ * Wallet menu Recent Transactions use the combined list/Excel endpoints;
+ * the Wallet Transaction Report uses getTransactions only (web parity).
+ * Client-side merge helpers below remain for reference / non-Wallet callers.
  */
 
 import { apiClient } from './client';
@@ -207,6 +208,38 @@ export const walletApi = {
       params,
       responseType: 'arraybuffer',
     }),
+
+  /**
+   * Mobile Wallet menu — paginated merged Recent Transaction feed.
+   * Backend owns success filter + txnRefNo/yapTxnId dedupe; web keeps separate lists.
+   */
+  getCombinedRecentTransactions: (params: WalletParams) =>
+    apiClient.get<{
+      rows?: WalletTransaction[];
+      count?: number;
+      pageNo?: number;
+      pageSize?: number;
+    }>('/transaction/wallet/combined-recent-transactions', {
+      params,
+      timeout: 60_000,
+    }),
+
+  /**
+   * Mobile Wallet menu — one Excel matching Recent Transaction merge/dedupe.
+   * Web keeps the separate wallet + recharge Excel endpoints above.
+   */
+  exportCombinedRecentTransactionsExcel: (
+    params: Omit<WalletParams, 'pageNo' | 'pageSize'>,
+  ) =>
+    apiClient.get<ArrayBuffer>(
+      '/transaction/wallet/export-combined-recent-transactions-excel',
+      {
+        params,
+        responseType: 'arraybuffer',
+        // Combined ledger + recharge can be larger than a single-source export.
+        timeout: 60_000,
+      },
+    ),
 
   exportTransactionsPdf: (params: Omit<WalletParams, 'pageNo' | 'pageSize'>) =>
     apiClient.get<ArrayBuffer>('/transaction/wallet/export-wallet-transactions-pdf', {
