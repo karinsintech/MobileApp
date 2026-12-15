@@ -1,8 +1,8 @@
 /**
  * Wallet API — balance, ledger, recharge checkout, and export helpers.
- * Wallet menu Recent Transactions use the combined list/Excel endpoints;
- * the Wallet Transaction Report uses getTransactions only (web parity).
- * Client-side merge helpers below remain for reference / non-Wallet callers.
+ * Wallet menu uses Payment Gateway (`/transaction/recharge`) + Wallet Txn
+ * (`/mobile-wallet-transactions`); combined-recent remains for legacy callers.
+ * Wallet Transaction Report uses getTransactions only (web parity).
  */
 
 import { apiClient } from './client';
@@ -210,8 +210,8 @@ export const walletApi = {
     }),
 
   /**
-   * Mobile Wallet menu — paginated merged Recent Transaction feed.
-   * Backend owns success filter + txnRefNo/yapTxnId dedupe; web keeps separate lists.
+   * Legacy mobile combined feed — wallet ledger + successful PG recharges.
+   * Wallet menu no longer uses this; kept for any remaining callers.
    */
   getCombinedRecentTransactions: (params: WalletParams) =>
     apiClient.get<{
@@ -225,8 +225,7 @@ export const walletApi = {
     }),
 
   /**
-   * Mobile Wallet menu — one Excel matching Recent Transaction merge/dedupe.
-   * Web keeps the separate wallet + recharge Excel endpoints above.
+   * Legacy combined Excel — web keeps separate wallet + recharge Excel endpoints.
    */
   exportCombinedRecentTransactionsExcel: (
     params: Omit<WalletParams, 'pageNo' | 'pageSize'>,
@@ -237,6 +236,29 @@ export const walletApi = {
         params,
         responseType: 'arraybuffer',
         // Combined ledger + recharge can be larger than a single-source export.
+        timeout: 60_000,
+      },
+    ),
+
+  /**
+   * Mobile Wallet → Wallet Txn tab — web ledger shape without recharge merge.
+   * Backend hides M2C (+ M2C_REVERSAL) and omits txnRefNo; do not filter those client-side.
+   */
+  getMobileWalletTransactions: (params: WalletParams) =>
+    apiClient.get<WalletTransactionResponse>(
+      '/transaction/wallet/mobile-wallet-transactions',
+      { params, timeout: 60_000 },
+    ),
+
+  /** Excel for mobile Wallet Txn tab — same backend exclusions as the list. */
+  exportMobileWalletTransactionsExcel: (
+    params: Omit<WalletParams, 'pageNo' | 'pageSize'>,
+  ) =>
+    apiClient.get<ArrayBuffer>(
+      '/transaction/wallet/export-mobile-wallet-transactions-excel',
+      {
+        params,
+        responseType: 'arraybuffer',
         timeout: 60_000,
       },
     ),

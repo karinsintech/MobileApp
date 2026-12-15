@@ -1,10 +1,10 @@
 /**
- * Wallet menu — balance card plus a single Recent Transaction feed.
- * List + Excel both use the mobile-only combined backend APIs (success filter,
- * txnRefNo↔yapTxnId dedupe). Web keeps separate wallet/recharge endpoints.
+ * Wallet menu — balance card plus two history tabs:
+ * Payment Gateway (successful web recharges only) and Wallet Txn (separate
+ * mobile ledger endpoint; M2C / txnRefNo rules stay on the backend).
  */
 
-import React, { useState, useCallback, useEffect, useRef } from "react";
+import React, { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import {
   View,
   Text,
@@ -16,7 +16,13 @@ import {
   Alert,
 } from "react-native";
 import { useNavigation } from "@react-navigation/native";
-import { walletApi } from "../../../services/api/walletApi";
+import {
+  walletApi,
+  mapWalletTransactionRow,
+  mapRechargeTransactionRow,
+  type RechargeTransactionRow,
+  type WalletTransactionRow,
+} from "../../../services/api/walletApi";
 import { useAppSelector } from "../../../store";
 import {
   LiquidBackground,
@@ -40,11 +46,19 @@ import type { WalletTransaction } from "../../../types/dashboard";
 import { WebDownloadIcon } from "../../reports/components/ReportExportMenu";
 import WalletBalanceCard from "../../dashboard/components/WalletBalanceCard";
 import { useDashboardWallet } from "../hooks/useDashboardWallet";
+import WalletMenuTabBar, {
+  type WalletMenuTabKey,
+} from "../components/WalletMenuTabBar";
 
 /** First paint and each scroll page — keep requests small for mobile. */
 const PAGE_SIZE = 10;
 
 type FetchMode = "replace" | "append" | "refresh";
+
+const WALLET_MENU_TABS: { key: WalletMenuTabKey; label: string }[] = [
+  { key: "paymentGateway", label: "Payment Gateway" },
+  { key: "walletTxn", label: "Wallet Txn" },
+];
 
 function TransactionDivider() {
   return <View style={styles.divider} />;
@@ -91,6 +105,7 @@ export default function WalletScreen() {
   const canScopeByCustomerId = requiresAdminContextPicker(user?.roleKey);
   const canRecharge = canAccessRecharge(user?.roleKey);
 
+  const [activeTab, setActiveTab] = useState<WalletMenuTabKey>("paymentGateway");
   const [recentTxns, setRecentTxns] = useState<WalletTransaction[]>([]);
   const [pageNo, setPageNo] = useState(1);
   const [hasMore, setHasMore] = useState(true);
@@ -103,10 +118,15 @@ export default function WalletScreen() {
   // FlatList can fire onEndReached twice before React state flips — guard with a ref.
   const loadingMoreRef = useRef(false);
   const txnCountRef = useRef(0);
+  const activeTabRef = useRef(activeTab);
 
   useEffect(() => {
     txnCountRef.current = recentTxns.length;
   }, [recentTxns.length]);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
 
   const scopeParams = useCallback(() => {
     return canScopeByCustomerId && customerId ? { customerId } : {};
@@ -127,15 +147,52 @@ export default function WalletScreen() {
     loadingMoreRef.current = false;
   };
 
-  /** Combined Recent Transaction page — merge/dedupe already done on the backend. */
+  /**
+   * Load one page for the active tab — Payment Gateway uses recharge history;
+   * Wallet Txn uses the separate mobile ledger endpoint (no combine).
+   */
   const fetchRecentPage = useCallback(
-    async (page: number, mode: FetchMode) => {
-      const { data } = await walletApi.getCombinedRecentTransactions({
+    async (page: number, mode: FetchMode, tab: WalletMenuTabKey) => {
+      const scope = scopeParams();
+
+      if (tab === "paymentGateway") {
+        // Mobile Payment Gateway tab is success-only — pending/failed stay on web Recharge.
+        // Filter server-side via yapStatus so pagination counts stay accurate.
+        const { data } = await walletApi.getRecharges({
+          pageNo: page,
+          pageSize: PAGE_SIZE,
+          yapStatus: "SUCCESS",
+          ...scope,
+        });
+        const rawRows = (data.rows ?? []) as RechargeTransactionRow[];
+        // Prefer orderId under the row (web recharge column) over yapTxnId dedupe key.
+        const rows = rawRows.map((row, index) => {
+          const mapped = mapRechargeTransactionRow(
+            row,
+            (page - 1) * PAGE_SIZE + index,
+          );
+          const orderId = String(row.orderId ?? "").trim();
+          return orderId ? { ...mapped, referenceNo: orderId } : mapped;
+        });
+        const total = data.count ?? 0;
+
+        setRecentTxns((prev) => (mode === "append" ? [...prev, ...rows] : rows));
+        setPageNo(page);
+        const nextLength =
+          mode === "append" ? txnCountRef.current + rows.length : rows.length;
+        setHasMore(total > 0 ? nextLength < total : rows.length >= PAGE_SIZE);
+        return;
+      }
+
+      const { data } = await walletApi.getMobileWalletTransactions({
         pageNo: page,
         pageSize: PAGE_SIZE,
-        ...scopeParams(),
+        ...scope,
       });
-      const rows = (data.rows ?? []) as WalletTransaction[];
+      const rawRows = (data.rows ?? []) as WalletTransactionRow[];
+      const rows = rawRows.map((row, index) =>
+        mapWalletTransactionRow(row, (page - 1) * PAGE_SIZE + index),
+      );
       const total = data.count ?? 0;
 
       setRecentTxns((prev) => (mode === "append" ? [...prev, ...rows] : rows));
@@ -147,9 +204,12 @@ export default function WalletScreen() {
     [scopeParams],
   );
 
-  /** Initial / pull-to-refresh — reset the combined feed from page 1. */
+  /** Initial / pull-to-refresh / tab switch — reset the active feed from page 1. */
   const fetchFirstPage = useCallback(
-    async (mode: Exclude<FetchMode, "append"> = "replace") => {
+    async (
+      mode: Exclude<FetchMode, "append"> = "replace",
+      tab: WalletMenuTabKey = activeTabRef.current,
+    ) => {
       // Admin/staff must pick a customer first — clear the feed and stop the spinner.
       if (needsCustomerScope && !customerId) {
         setRecentTxns([]);
@@ -162,7 +222,7 @@ export default function WalletScreen() {
       beginFetch(mode);
 
       try {
-        await fetchRecentPage(1, mode);
+        await fetchRecentPage(1, mode, tab);
       } catch {
         setRecentTxns([]);
         setHasMore(false);
@@ -175,21 +235,34 @@ export default function WalletScreen() {
   );
 
   useEffect(() => {
-    fetchFirstPage("replace");
-  }, [fetchFirstPage]);
+    fetchFirstPage("replace", activeTab);
+  }, [fetchFirstPage, activeTab]);
+
+  const handleTabChange = useCallback((key: WalletMenuTabKey) => {
+    if (key === activeTabRef.current) return;
+    // Clear immediately so the previous tab's rows never flash under the new label.
+    setRecentTxns([]);
+    setHasMore(true);
+    setPageNo(1);
+    setShowExportMenu(false);
+    setActiveTab(key);
+  }, []);
 
   const handleRefresh = useCallback(async () => {
-    // fetchFirstPage("refresh") owns the list refreshing flag via begin/endFetch.
-    await Promise.all([refetchWallet(true), fetchFirstPage("refresh")]);
+    await Promise.all([
+      refetchWallet(true),
+      fetchFirstPage("refresh", activeTabRef.current),
+    ]);
   }, [refetchWallet, fetchFirstPage]);
 
   const handleLoadMore = useCallback(async () => {
     if (txnsLoading || refreshing || loadingMoreRef.current) return;
     if (!hasMore) return;
 
+    const tab = activeTabRef.current;
     beginFetch("append");
     try {
-      await fetchRecentPage(pageNo + 1, "append");
+      await fetchRecentPage(pageNo + 1, "append", tab);
     } catch {
       /* keep existing rows; user can retry by scrolling again */
     } finally {
@@ -198,8 +271,8 @@ export default function WalletScreen() {
   }, [fetchRecentPage, hasMore, pageNo, refreshing, txnsLoading]);
 
   /**
-   * Single combined Excel — same merge/dedupe/success rules as Recent Transaction.
-   * Backend endpoint is mobile-only; web still uses separate wallet/recharge exports.
+   * Export matches the active tab — recharge Excel vs mobile Wallet Txn Excel.
+   * Combined export is intentionally not used on this screen anymore.
    */
   const handleExportExcel = useCallback(async () => {
     if (needsCustomerScope && !customerId) {
@@ -216,12 +289,21 @@ export default function WalletScreen() {
 
     const excelMime =
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const tab = activeTabRef.current;
 
     try {
-      const response = await walletApi.exportCombinedRecentTransactionsExcel(
-        scopeParams(),
-      );
-      const filename = "Wallet_recent_transactions.xlsx";
+      // Keep Excel aligned with the on-screen Payment Gateway filter (SUCCESS only).
+      const response =
+        tab === "paymentGateway"
+          ? await walletApi.exportRechargesExcel({
+              ...scopeParams(),
+              yapStatus: "SUCCESS",
+            })
+          : await walletApi.exportMobileWalletTransactionsExcel(scopeParams());
+      const filename =
+        tab === "paymentGateway"
+          ? "Payment_gateway_recharges.xlsx"
+          : "Wallet_transactions.xlsx";
       const location = await downloadBinaryFile(
         response.data,
         filename,
@@ -238,10 +320,22 @@ export default function WalletScreen() {
     }
   }, [customerId, exporting, needsCustomerScope, scopeParams]);
 
+  const emptyTitle = useMemo(
+    () =>
+      activeTab === "paymentGateway"
+        ? "No payment gateway transactions"
+        : "No wallet transactions",
+    [activeTab],
+  );
+
   const renderTxn = ({ item }: { item: WalletTransaction }) => {
     const tone = amountTone(item);
-    // Success-only feed — still gate the pill so blank wallet statuses stay clean.
-    const showStatus = statusPillVariant(item.status) === "success";
+    const variant = statusPillVariant(item.status);
+    // Both tabs are success-oriented; still hide empty status text on Wallet Txn.
+    const showStatus =
+      activeTab === "paymentGateway"
+        ? Boolean(item.status)
+        : variant === "success";
 
     return (
       <View style={styles.txnRow}>
@@ -263,8 +357,10 @@ export default function WalletScreen() {
           <Text style={styles.txnDesc} numberOfLines={1}>
             {item.description}
           </Text>
-          {item.vehicleNo ? (
-            <Text style={styles.txnVehicle}>{item.vehicleNo}</Text>
+          {item.referenceNo ? (
+            <Text style={styles.txnVehicle} numberOfLines={1}>
+              {item.referenceNo}
+            </Text>
           ) : null}
           <View style={styles.txnMetaRow}>
             <Text style={styles.txnDate}>
@@ -273,7 +369,7 @@ export default function WalletScreen() {
             {showStatus ? (
               <StatusPill
                 label={String(item.status)}
-                variant="success"
+                variant={variant}
                 small
               />
             ) : null}
@@ -326,7 +422,11 @@ export default function WalletScreen() {
         </>
       )}
 
-      <Text style={styles.sectionTitle}>Recent Transaction</Text>
+      <WalletMenuTabBar
+        tabs={WALLET_MENU_TABS}
+        activeKey={activeTab}
+        onChange={handleTabChange}
+      />
     </>
   );
 
@@ -343,7 +443,7 @@ export default function WalletScreen() {
             onPress={() => setShowExportMenu((open) => !open)}
             activeOpacity={0.85}
             accessibilityRole="button"
-            accessibilityLabel="Download recent transaction data"
+            accessibilityLabel="Download transaction data"
           >
             {exporting ? (
               <ActivityIndicator size="small" color={exportIconColor} />
@@ -368,7 +468,7 @@ export default function WalletScreen() {
       <FlatList
         data={recentTxns}
         keyExtractor={(t, i) =>
-          `${t.source ?? "wallet"}-${t.referenceNo || t.transactionDate}-${t.id}-${i}`
+          `${activeTab}-${t.source ?? "wallet"}-${t.referenceNo || t.transactionDate}-${t.id}-${i}`
         }
         renderItem={renderTxn}
         refreshControl={
@@ -387,7 +487,7 @@ export default function WalletScreen() {
               ))}
             </View>
           ) : (
-            <EmptyState title="No recent transactions" icon="💳" />
+            <EmptyState title={emptyTitle} icon="💳" />
           )
         }
         ListFooterComponent={
@@ -437,14 +537,6 @@ const styles = StyleSheet.create({
     padding: Spacing[3],
   },
   errorText: { color: Colors.dangerLight, fontSize: FontSize.sm },
-  sectionTitle: {
-    fontSize: FontSize.base,
-    fontWeight: "700",
-    color: Colors.white,
-    marginHorizontal: Spacing[4],
-    marginTop: Spacing[4],
-    marginBottom: Spacing[2],
-  },
   txnRow: {
     flexDirection: "row",
     alignItems: "center",
