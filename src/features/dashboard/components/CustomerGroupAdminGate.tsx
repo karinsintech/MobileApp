@@ -1,6 +1,7 @@
 /**
  * Blocks CUSTOMER_GROUP_ADMIN until they pick an associated customer — mirrors
  * the web MainLayout modal shown when defaultCustomerId is missing after login.
+ * Auto-signs out when the associated-customers list is empty (nothing to pick).
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -58,15 +59,24 @@ export default function CustomerGroupAdminGate() {
     dashboardApi
       .getCustomerList()
       .then(({ data }) => {
-        setCustomers(
-          filterAssociatedCustomers(normalizeCustomers(data), {
-            excludeUserId: user?.userId,
-          }),
-        );
+        const list = filterAssociatedCustomers(normalizeCustomers(data), {
+          excludeUserId: user?.userId,
+        });
+        // No fleet to manage — keep the user out of an empty shell (web parity).
+        // Network failures must not trigger this path; only a successful empty list.
+        if (list.length === 0) {
+          Alert.alert(
+            'No customers available',
+            'This account has no associated customers. Signing you out.',
+          );
+          dispatch(signOut());
+          return;
+        }
+        setCustomers(list);
       })
       .catch(() => setCustomers([]))
       .finally(() => setLoading(false));
-  }, [shouldGate, user?.userId]);
+  }, [dispatch, shouldGate, user?.userId]);
 
   const handleSubmit = useCallback(async () => {
     if (selectedId == null) return;

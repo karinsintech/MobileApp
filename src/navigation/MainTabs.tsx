@@ -128,9 +128,25 @@ const GuardedRCListScreen = createPrivilegeScreen(
   createServiceAccessScreen(RCListScreen, 'vahan', 'Vahan'),
   SCREEN_PRIVILEGES.RCList,
 );
+// Detail deep-links must honor the same enrollment gate as the list entry.
+const GuardedRCDetailScreen = createServiceAccessScreen(
+  RCDetailScreen,
+  'vahan',
+  'Vahan',
+);
 const GuardedDLListScreen = createPrivilegeScreen(
   createServiceAccessScreen(DLListScreen, 'sarathi', 'Sarathi'),
   SCREEN_PRIVILEGES.DLList,
+);
+const GuardedDLDetailScreen = createServiceAccessScreen(
+  DLDetailScreen,
+  'sarathi',
+  'Sarathi',
+);
+const GuardedChallanDetailScreen = createServiceAccessScreen(
+  ChallanDetailScreen,
+  'echallan',
+  'eChallan',
 );
 const GuardedTollSearchScreen = createPrivilegeScreen(
   TollSearchScreen,
@@ -205,7 +221,7 @@ function MoreNavigator() {
       <MoreStack.Navigator key="more-v-app-lock-pin" screenOptions={stackOpts}>
         <MoreStack.Screen name="MoreMenu"      component={MoreMenuScreen} />
         <MoreStack.Screen name="ChallanList"   component={GuardedChallanListScreen} />
-        <MoreStack.Screen name="ChallanDetail" component={ChallanDetailScreen} />
+        <MoreStack.Screen name="ChallanDetail" component={GuardedChallanDetailScreen} />
         <MoreStack.Screen name="PaymentHistory" component={GuardedPaymentHistoryScreen} />
         <MoreStack.Screen name="WalletHome"    component={WalletScreen} />
         <MoreStack.Screen name="Recharge"      component={RechargeScreen} />
@@ -227,9 +243,9 @@ function MoreNavigator() {
         <MoreStack.Screen name="Notifications" component={NotificationsScreen} />
         {/* Compliance lives in More so back from RC/DL returns to the More menu. */}
         <MoreStack.Screen name="RCList"        component={GuardedRCListScreen} />
-        <MoreStack.Screen name="RCDetail"      component={RCDetailScreen} />
+        <MoreStack.Screen name="RCDetail"      component={GuardedRCDetailScreen} />
         <MoreStack.Screen name="DLList"        component={GuardedDLListScreen} />
-        <MoreStack.Screen name="DLDetail"      component={DLDetailScreen} />
+        <MoreStack.Screen name="DLDetail"      component={GuardedDLDetailScreen} />
       </MoreStack.Navigator>
     </TabBoundary>
   );

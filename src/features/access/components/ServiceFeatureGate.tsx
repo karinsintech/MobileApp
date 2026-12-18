@@ -24,6 +24,8 @@ interface ServiceFeatureGateProps {
   serviceLabel?: string;
   /** When 'request', locked panel opens straight on the unlock form (profile CTA). */
   initialLockStep?: 'intro' | 'request';
+  /** False when embedded under an existing screen header (e.g. vehicle detail tab). */
+  showScreenHeader?: boolean;
   children: React.ReactNode;
 }
 
@@ -36,6 +38,7 @@ export default function ServiceFeatureGate({
   serviceKey,
   serviceLabel,
   initialLockStep = 'intro',
+  showScreenHeader = true,
   children,
 }: ServiceFeatureGateProps) {
   const roleKey = useAppSelector((s) => s.auth.user?.roleKey);
@@ -104,6 +107,7 @@ export default function ServiceFeatureGate({
         initialMobile={profileMobile}
         initialEmail={profileEmail}
         initialStep={initialLockStep}
+        showScreenHeader={showScreenHeader}
       />
     );
   }

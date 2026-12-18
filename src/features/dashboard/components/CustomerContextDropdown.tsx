@@ -18,29 +18,30 @@ import {
   Alert,
 } from 'react-native';
 import { useAppDispatch, useAppSelector, store } from '../../../store';
-import { applyRefreshedSession, setDashboardContext } from '../../../store/slices/authSlice';
+import {
+  applyRefreshedSession,
+  setDashboardContext,
+  signOut,
+} from '../../../store/slices/authSlice';
 import { dashboardApi } from '../../../services/api/dashboardApi';
 import { switchActiveCustomer } from '../../../services/auth/customerSwitch';
 import { Cache } from '../../../services/storage/SecureStorage';
 import { Colors, FontSize, Spacing, Radius } from '../../../theme';
 import { DASHBOARD_LIGHT_WHITE } from '../dashboardTypography';
 import type { DashboardContext } from '../../../types/auth';
+import { isCustomerGroupAdmin } from '../../../types/auth';
 import {
   normalizeCustomers,
   formatCustomerLabel,
   filterAssociatedCustomers,
   resolveDefaultCustomerOption,
   isCustomerGroupAdminLabel,
+  buildAssociatedCustomersCacheKey,
+  isFreshAssociatedCustomersCache,
+  type AssociatedCustomersCacheEntry,
   type CustomerOption,
 } from './customerContextUtils';
 const CONTEXT_CACHE_KEY = 'dashboard_context';
-const CUSTOMERS_CACHE_KEY = 'associated_customers';
-const CUSTOMERS_CACHE_TTL_MS = 60 * 60 * 1000;
-
-interface CustomersCacheEntry {
-  list: CustomerOption[];
-  fetchedAt: number;
-}
 
 interface CustomerContextDropdownProps {
   /** Called after the operator picks a customer so parent screens can refetch. */
@@ -164,34 +165,57 @@ export default function CustomerContextDropdown({
     if (didInitRef.current) return;
     didInitRef.current = true;
 
-    // Seed instantly from the cached list so there is no spinner or refetch on
-    // remount. If the cache is still within its TTL, skip the network entirely.
-    const cachedList = Cache.getJSON<CustomersCacheEntry>(CUSTOMERS_CACHE_KEY);
-    if (cachedList?.list?.length) {
+    // Per-userId key — never seed CGA-B from CGA-A's leftover global cache.
+    const customersCacheKey = buildAssociatedCustomersCacheKey(user?.userId);
+    const cachedList = Cache.getJSON<AssociatedCustomersCacheEntry>(customersCacheKey);
+    const cacheBelongsToUser =
+      cachedList != null &&
+      user?.userId != null &&
+      cachedList.userId === user.userId &&
+      !!cachedList.list?.length;
+
+    // Seed instantly from THIS account's cache; skip network only when fresh.
+    if (cacheBelongsToUser && cachedList) {
       const scopedList = applyCustomerList(cachedList.list);
       restoreContext(scopedList).catch(() => undefined);
       setLoading(false);
-      if (Date.now() - cachedList.fetchedAt < CUSTOMERS_CACHE_TTL_MS) return;
+      if (isFreshAssociatedCustomersCache(cachedList, user?.userId)) return;
     }
 
-    // Cache miss or stale — refresh from the backend and re-cache with a stamp.
+    // Cache miss, wrong user, or stale — refresh from the backend.
     (async () => {
       try {
         const { data } = await dashboardApi.getCustomerList();
         const scopedList = applyCustomerList(normalizeCustomers(data));
-        Cache.setJSON<CustomersCacheEntry>(CUSTOMERS_CACHE_KEY, {
-          list: scopedList,
-          fetchedAt: Date.now(),
-        });
+        // CGA with zero associated fleets cannot operate the app — force logout.
+        // Do not treat fetch failures the same way (handled in catch below).
+        if (
+          scopedList.length === 0 &&
+          isCustomerGroupAdmin(user?.roleKey)
+        ) {
+          Alert.alert(
+            'No customers available',
+            'This account has no associated customers. Signing you out.',
+          );
+          dispatch(signOut());
+          return;
+        }
+        if (user?.userId != null) {
+          Cache.setJSON<AssociatedCustomersCacheEntry>(customersCacheKey, {
+            userId: user.userId,
+            list: scopedList,
+            fetchedAt: Date.now(),
+          });
+        }
         await restoreContext(scopedList);
       } catch {
         // Preserve any cached list already shown; only clear when we had nothing.
-        if (!cachedList?.list?.length) setCustomers([]);
+        if (!cacheBelongsToUser) setCustomers([]);
       } finally {
         setLoading(false);
       }
     })();
-  }, [applyCustomerList, restoreContext]);
+  }, [applyCustomerList, dispatch, restoreContext, user?.roleKey, user?.userId]);
 
   const visibleCustomers = useMemo(() => {
     const term = search.trim().toLowerCase();

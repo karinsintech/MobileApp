@@ -19,6 +19,8 @@ interface ServiceAccessLockedPanelProps {
   initialEmail?: string;
   /** Profile Request Access opens the form directly; menu entry still starts on intro. */
   initialStep?: LockStep;
+  /** False when embedded under an existing screen header (e.g. vehicle detail tab). */
+  showScreenHeader?: boolean;
 }
 
 export default function ServiceAccessLockedPanel({
@@ -28,6 +30,7 @@ export default function ServiceAccessLockedPanel({
   initialMobile = '',
   initialEmail = '',
   initialStep = 'intro',
+  showScreenHeader = true,
 }: ServiceAccessLockedPanelProps) {
   const [step, setStep] = useState<LockStep>(initialStep);
 
@@ -60,6 +63,7 @@ export default function ServiceAccessLockedPanel({
     <ServiceAccessLockIntro
       copy={copy}
       onRequestAccess={() => setStep('request')}
+      showScreenHeader={showScreenHeader}
     />
   );
 }

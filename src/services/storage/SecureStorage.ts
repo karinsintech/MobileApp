@@ -47,6 +47,41 @@ const KEYCHAIN_KEYS = {
 // app can rehydrate the logged-in user on cold start without a network round-trip.
 const SESSION_USER_KEY = 'session_user';
 const DASHBOARD_CONTEXT_KEY = 'dashboard_context';
+/** Legacy global associated-customers list — replaced by associated_customers:{userId}. */
+const LEGACY_ASSOCIATED_CUSTOMERS_KEY = 'associated_customers';
+const ASSOCIATED_CUSTOMERS_KEY_PREFIX = 'associated_customers:';
+
+/**
+ * Drop dashboard customer scope + every associated-customers cache entry.
+ * Soft biometric logout keeps MMKV; a later password/PIN login for a different
+ * CGA must not inherit the previous account's picker list.
+ */
+function clearCustomerScopeCaches(): void {
+  try {
+    cache().delete(DASHBOARD_CONTEXT_KEY);
+  } catch {
+    // ignore
+  }
+  try {
+    cache().delete(LEGACY_ASSOCIATED_CUSTOMERS_KEY);
+  } catch {
+    // ignore
+  }
+  try {
+    cache()
+      .getAllKeys()
+      .filter((key) => key.startsWith(ASSOCIATED_CUSTOMERS_KEY_PREFIX))
+      .forEach((key) => {
+        try {
+          cache().delete(key);
+        } catch {
+          // ignore per-key failures
+        }
+      });
+  } catch {
+    // ignore
+  }
+}
 
 // Restored across normal logout only when PIN login stays enabled (PIN popup).
 // Always wiped on Forget This Device (MM-07).
@@ -381,6 +416,13 @@ export const SecureStorage = {
     } catch {
       // ignore
     }
+    // Wipe CGA picker / dashboard context so the next account cannot reuse them
+    // after a soft (biometric) logout that skipped clearAll.
+    try {
+      clearCustomerScopeCaches();
+    } catch {
+      // ignore
+    }
   },
 
   /**
@@ -389,11 +431,6 @@ export const SecureStorage = {
    */
   async clearSession(): Promise<void> {
     await SecureStorage.prepareForSignIn();
-    try {
-      cache().delete(DASHBOARD_CONTEXT_KEY);
-    } catch {
-      // ignore
-    }
   },
 
   // ── Clear All (on logout) ────────────────────────────────────────────────

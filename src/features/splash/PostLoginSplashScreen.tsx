@@ -42,6 +42,8 @@ import {
   isCustomerGroupAdminLabel,
   normalizeCustomers,
   resolveDefaultCustomerOption,
+  buildAssociatedCustomersCacheKey,
+  type AssociatedCustomersCacheEntry,
 } from '../dashboard/components/customerContextUtils';
 import {
   isCustomerGroupAdmin,
@@ -53,18 +55,12 @@ import type { DashboardSummary } from '../../types/dashboard';
 import { FontFamily } from '../../theme';
 
 const CONTEXT_CACHE_KEY = 'dashboard_context';
-const CUSTOMERS_CACHE_KEY = 'associated_customers';
 // Same key shape as DashboardScreen — splash can paint last session's full snapshot.
 const DASHBOARD_CACHE_PREFIX = 'dashboard_snapshot';
 const buildDashboardCacheKey = (
   userId: number | undefined,
   customerId: number | undefined,
 ): string => `${DASHBOARD_CACHE_PREFIX}:${userId ?? 'anon'}:${customerId ?? 'self'}`;
-
-interface CustomersCacheEntry {
-  list: { customerId: number; customerName: string; mobileNumber?: number | string }[];
-  fetchedAt: number;
-}
 
 const C = {
   bgA: '#060B16', bgB: '#02060D', bgC: '#0B0A07',
@@ -551,9 +547,19 @@ export function PostLoginSplashScreen({ onDone, customerName }: Props) {
 
     (async () => {
       try {
-        const cachedCustomers = Cache.getJSON<CustomersCacheEntry>(CUSTOMERS_CACHE_KEY);
-        let list = cachedCustomers?.list?.length
-          ? filterAssociatedCustomers(cachedCustomers.list, { excludeUserId: user?.userId })
+        // Only reuse THIS account's associated-customers cache — never another CGA's.
+        const customersCacheKey = buildAssociatedCustomersCacheKey(user?.userId);
+        const cachedCustomers =
+          Cache.getJSON<AssociatedCustomersCacheEntry>(customersCacheKey);
+        const cacheOk =
+          cachedCustomers != null &&
+          user?.userId != null &&
+          cachedCustomers.userId === user.userId &&
+          !!cachedCustomers.list?.length;
+        let list = cacheOk
+          ? filterAssociatedCustomers(cachedCustomers.list, {
+              excludeUserId: user?.userId,
+            })
           : [];
 
         if (!list.length) {

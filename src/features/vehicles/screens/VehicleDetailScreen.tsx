@@ -27,6 +27,7 @@ import {
   VehicleChallanTab,
   type VehicleChallanHeaderSummary,
 } from '../components/VehicleChallanTab';
+import ServiceFeatureGate from '../../access/components/ServiceFeatureGate';
 
 type VehicleDetailTab = 'fastag' | 'vahan' | 'challan';
 type PillVariant = 'success' | 'warning' | 'danger' | 'info' | 'neutral' | 'amber';
@@ -294,15 +295,28 @@ export default function VehicleDetailScreen() {
             </View>
           )
         ) : activeTab === 'vahan' ? (
-          <VehicleVahanTab
-            vehicleNo={vehicleNo}
-            onHeaderSummaryChange={handleVahanHeaderChange}
-          />
+          // Same enrollment gate as More → VAHAN RC — hide nested title (parent already has one).
+          <ServiceFeatureGate
+            serviceKey="vahan"
+            serviceLabel="Vahan"
+            showScreenHeader={false}
+          >
+            <VehicleVahanTab
+              vehicleNo={vehicleNo}
+              onHeaderSummaryChange={handleVahanHeaderChange}
+            />
+          </ServiceFeatureGate>
         ) : (
-          <VehicleChallanTab
-            vehicleNo={vehicleNo}
-            onHeaderSummaryChange={handleChallanHeaderChange}
-          />
+          <ServiceFeatureGate
+            serviceKey="echallan"
+            serviceLabel="eChallan"
+            showScreenHeader={false}
+          >
+            <VehicleChallanTab
+              vehicleNo={vehicleNo}
+              onHeaderSummaryChange={handleChallanHeaderChange}
+            />
+          </ServiceFeatureGate>
         )}
 
         <View style={{ height: Spacing[6] }} />

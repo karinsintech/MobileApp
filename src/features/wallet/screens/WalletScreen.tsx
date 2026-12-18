@@ -119,6 +119,7 @@ export default function WalletScreen() {
   const loadingMoreRef = useRef(false);
   const txnCountRef = useRef(0);
   const activeTabRef = useRef(activeTab);
+  const prevCustomerIdRef = useRef(customerId);
 
   useEffect(() => {
     txnCountRef.current = recentTxns.length;
@@ -128,6 +129,19 @@ export default function WalletScreen() {
     activeTabRef.current = activeTab;
   }, [activeTab]);
 
+  // Wipe the feed as soon as CGA/admin switches customer so old rows never linger.
+  // Refetch still runs via fetchFirstPage (customerId is in its deps).
+  useEffect(() => {
+    if (prevCustomerIdRef.current === customerId) return;
+    prevCustomerIdRef.current = customerId;
+    setRecentTxns([]);
+    setHasMore(true);
+    setPageNo(1);
+    setShowExportMenu(false);
+  }, [customerId]);
+
+  // Admin/staff only — CGA ledger endpoints are session-scoped (set-default).
+  // Passing customerId for CGA returned empty wallet data from the API.
   const scopeParams = useCallback(() => {
     return canScopeByCustomerId && customerId ? { customerId } : {};
   }, [canScopeByCustomerId, customerId]);
@@ -362,32 +376,34 @@ export default function WalletScreen() {
               {item.referenceNo}
             </Text>
           ) : null}
-          <View style={styles.txnMetaRow}>
-            <Text style={styles.txnDate}>
-              {fmtDateTime(item.transactionDate)}
-            </Text>
-            {showStatus ? (
-              <StatusPill
-                label={String(item.status)}
-                variant={variant}
-                small
-              />
-            ) : null}
-          </View>
+          <Text style={styles.txnDate}>
+            {fmtDateTime(item.transactionDate)}
+          </Text>
         </View>
-        <Text
-          style={[
-            styles.txnAmount,
-            tone === "dr"
-              ? styles.txnAmtDr
-              : tone === "pending"
-                ? styles.txnAmtPending
-                : styles.txnAmtCr,
-          ]}
-        >
-          {item.transactionType === "CR" ? "+" : "-"}
-          {formatINR(item.amount)}
-        </Text>
+        {/* Amount + status stacked on the right so long pills never cover ₹. */}
+        <View style={styles.txnRight}>
+          <Text
+            style={[
+              styles.txnAmount,
+              tone === "dr"
+                ? styles.txnAmtDr
+                : tone === "pending"
+                  ? styles.txnAmtPending
+                  : styles.txnAmtCr,
+            ]}
+          >
+            {item.transactionType === "CR" ? "+" : "-"}
+            {formatINR(item.amount)}
+          </Text>
+          {showStatus ? (
+            <StatusPill
+              label={String(item.status)}
+              variant={variant}
+              small
+              style={styles.txnStatusPill}
+            />
+          ) : null}
+        </View>
       </View>
     );
   };
@@ -555,7 +571,7 @@ const styles = StyleSheet.create({
   txnIconDr: { backgroundColor: "rgba(239,68,68,0.18)" },
   txnIconPending: { backgroundColor: "rgba(245,158,11,0.18)" },
   txnArrow: { fontSize: 16, color: Colors.white, fontWeight: "700" },
-  txnInfo: { flex: 1, minWidth: 0, marginRight: 8 },
+  txnInfo: { flex: 1, minWidth: 0, marginRight: 10 },
   txnDesc: {
     fontSize: FontSize.sm,
     fontWeight: "600",
@@ -566,14 +582,19 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
     marginTop: 2,
   },
-  txnMetaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
+  txnDate: {
+    fontSize: FontSize.xs,
+    color: Colors.text.muted,
     marginTop: 4,
   },
-  txnDate: { fontSize: FontSize.xs, color: Colors.text.muted },
+  // flexShrink: 0 keeps amount/status out of the middle column on narrow phones.
+  txnRight: {
+    flexShrink: 0,
+    alignItems: "flex-end",
+    maxWidth: "46%",
+  },
   txnAmount: { fontSize: FontSize.sm, fontWeight: "700" },
+  txnStatusPill: { marginTop: 4, maxWidth: "100%" },
   txnAmtCr: { color: Colors.success },
   txnAmtDr: { color: Colors.dangerLight },
   txnAmtPending: { color: Colors.warning },

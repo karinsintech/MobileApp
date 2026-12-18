@@ -21,18 +21,24 @@ import { ServiceAccessIcon, SERVICE_ACCESS_ICON_TINT } from '../serviceAccessIco
 interface ServiceAccessLockIntroProps {
   copy: ServiceLockCopy;
   onRequestAccess: () => void;
+  /** False when embedded under an existing screen header (e.g. vehicle detail tab). */
+  showScreenHeader?: boolean;
 }
 
 export default function ServiceAccessLockIntro({
   copy,
   onRequestAccess,
+  showScreenHeader = true,
 }: ServiceAccessLockIntroProps) {
   const insets = useSafeAreaInsets();
-  const bottomPad = Math.max(insets.bottom, 12);
+  // Embedded under another screen — avoid stacking safe-area footer padding.
+  const bottomPad = showScreenHeader ? Math.max(insets.bottom, 12) : 12;
 
   return (
     <LiquidBackground>
-      <ScreenHeader title={copy.screenTitle} showBack />
+      {showScreenHeader ? (
+        <ScreenHeader title={copy.screenTitle} showBack />
+      ) : null}
 
       <ScrollView
         style={styles.scrollView}

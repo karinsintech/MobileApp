@@ -1,12 +1,43 @@
 /**
  * Shared helpers for customer scope pickers — normalizes /user/associated-customers
  * payloads from both admin and customer-group-admin roles.
+ *
+ * Associated-customer cache keys are per userId so logging out of one CGA and into
+ * another never reuses the previous account's picker list.
  */
 
 export interface CustomerOption {
   customerId: number;
   customerName: string;
   mobileNumber?: number | string;
+}
+
+/** MMKV entry for the customer picker — always keyed by buildAssociatedCustomersCacheKey. */
+export interface AssociatedCustomersCacheEntry {
+  userId: number;
+  list: CustomerOption[];
+  fetchedAt: number;
+}
+
+export const ASSOCIATED_CUSTOMERS_CACHE_TTL_MS = 60 * 60 * 1000;
+/** Legacy global key (pre-user scoping) — cleared on sign-in; do not write again. */
+export const LEGACY_ASSOCIATED_CUSTOMERS_CACHE_KEY = 'associated_customers';
+
+/** Per-account picker cache — avoids CGA-A's fleets appearing after CGA-B signs in. */
+export function buildAssociatedCustomersCacheKey(
+  userId: number | undefined,
+): string {
+  return `associated_customers:${userId ?? 'anon'}`;
+}
+
+/** True only when the entry belongs to this user and is within TTL. */
+export function isFreshAssociatedCustomersCache(
+  entry: AssociatedCustomersCacheEntry | null | undefined,
+  userId: number | undefined,
+): boolean {
+  if (!entry?.list?.length || userId == null) return false;
+  if (entry.userId !== userId) return false;
+  return Date.now() - entry.fetchedAt < ASSOCIATED_CUSTOMERS_CACHE_TTL_MS;
 }
 
 /** BDM account label — must not appear as a selectable fleet customer. */
