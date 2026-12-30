@@ -84,7 +84,7 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // Keep in sync with package.json; bump versionCode for every Play Store upload.
-        versionCode 47
+        versionCode 48
         versionName "2.1.18"
         // Placeholder for AndroidManifest usesCleartextTraffic — allow http:// to local Node in debug.
         manifestPlaceholders = [usesCleartextTraffic: "false"]
