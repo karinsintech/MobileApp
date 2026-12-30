@@ -31,7 +31,7 @@ export const API_BASE_URL: string =
   (typeof process !== "undefined" &&
     process.env &&
     process.env.KARINS_API_URL) ||
-  "http://10.0.2.2:8080/api";
+  "https://api.karins.in/api";
 
 /** Network request timeout (ms). */
 export const API_TIMEOUT_MS = 20000;
