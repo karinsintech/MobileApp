@@ -48,6 +48,10 @@ export function resolveVehicleStatusDisplay(yapStatus?: string | null): VehicleS
     return { label: 'Black List', tone: 'danger', isActive: false };
   }
 
+  if (status === 'E_NOTICE') {
+    return { label: 'E-notice', tone: 'danger', isActive: false };
+  }
+
   if (
     status === 'NETC_CLOSED_OR_REPLACED'
     || status === 'NETC_FORCED_CLOSED'

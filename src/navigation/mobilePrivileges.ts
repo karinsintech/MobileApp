@@ -12,6 +12,7 @@ export const MORE_MENU_PRIVILEGES: Record<string, PrivilegeId | PrivilegeId[]> =
   verifyRates: PrivilegeIds.TOLL_RATE_VERIFY_MENU,
   doubleDebit: PrivilegeIds.VERIFY_TRANSACTIONS_MENU,
   tagInventory: PrivilegeIds.TAG_INVENTORY_MENU,
+  tagFitment: PrivilegeIds.TAG_FITMENT_MENU,
   // Reports hub — any report privilege is enough to show the entry point.
   reports: [
     PrivilegeIds.REPORT,
@@ -47,6 +48,7 @@ export const SCREEN_PRIVILEGES: Record<string, PrivilegeId | PrivilegeId[]> = {
   RCList: PrivilegeIds.VEHICLE_RC_MENU,
   DLList: PrivilegeIds.DRIVER_LICENSE_MENU,
   TagInventory: PrivilegeIds.TAG_INVENTORY_MENU,
+  TagFitment: PrivilegeIds.TAG_FITMENT_MENU,
   Products: PrivilegeIds.PRODUCT_MENU,
   Reports: [
     PrivilegeIds.REPORT,

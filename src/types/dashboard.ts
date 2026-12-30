@@ -99,6 +99,8 @@ export interface ComplianceSummary {
   np: ComplianceItem;
   /** RCs with a real VAHAN blacklist status (excludes NA / empty placeholders). */
   blacklistCount?: number;
+  /** Fastag vehicles whose latest yap_status is E_NOTICE. */
+  eNoticeCount?: number;
   totalAlerts: number;
   totalVehicles?: number;
 }

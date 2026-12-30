@@ -30,11 +30,16 @@ interface ComplianceCardProps {
   onViewAll?: () => void;
   /** Drill into VAHAN RC list with expiry filters (web count-link parity). */
   onCompliancePress?: (params: RcListNavParams) => void;
+  /** E-notice count opens Fastag Vehicles filtered to E_NOTICE (web parity). */
+  onEnoticePress?: () => void;
 }
 
 // Same six VAHAN documents the web card tracks, in the same order.
 const DOCS: {
-  key: keyof Omit<ComplianceSummary, 'totalAlerts' | 'totalVehicles' | 'blacklistCount'>;
+  key: keyof Omit<
+    ComplianceSummary,
+    'totalAlerts' | 'totalVehicles' | 'blacklistCount' | 'eNoticeCount'
+  >;
   label: string;
 }[] = [
   { key: 'fitness', label: 'Fitness' },
@@ -142,25 +147,21 @@ function DocBar({
 }
 
 /**
- * Same grid as Fitness/NP/PUCC: bar + blacklisted / 0 / clear.
- * Blacklist has no "expiring" window — middle slot stays 0 for column alignment.
+ * Flag-count row (Black list / E-notice): bar is all red when any vehicle is
+ * flagged, otherwise all green. Count is the only number — no expired/expiring/clear split.
  */
-function BlacklistBar({
-  blacklistCount,
-  totalVehicles,
+function FlagCountBar({
+  label,
+  count,
   compact,
-  onCompliancePress,
+  onPress,
 }: {
-  blacklistCount: number;
-  totalVehicles: number;
+  label: string;
+  count: number;
   compact?: boolean;
-  onCompliancePress?: (params: RcListNavParams) => void;
+  onPress: () => void;
 }) {
-  const base = Math.max(0, totalVehicles);
-  const flagged = Math.max(0, blacklistCount);
-  const clearCount = Math.max(0, base - flagged);
-  const flaggedPct = base > 0 ? (flagged / base) * 100 : 0;
-  const clearPct = Math.max(0, 100 - flaggedPct);
+  const flagged = Math.max(0, count);
   const hasFlagged = flagged > 0;
 
   return (
@@ -170,47 +171,18 @@ function BlacklistBar({
         numberOfLines={1}
         maxFontSizeMultiplier={MAX_FONT_SCALE}
       >
-        Black list
+        {label}
       </Text>
       <View style={[styles.track, compact && styles.trackCompact]}>
-        {!hasFlagged ? (
-          <View style={[styles.fill, styles.fillOk]} />
-        ) : (
-          <>
-            <View style={[styles.fill, { width: `${flaggedPct}%`, backgroundColor: Colors.danger }]} />
-            {clearCount > 0 ? (
-              <View style={[styles.fill, { width: `${clearPct}%`, backgroundColor: Colors.success }]} />
-            ) : null}
-          </>
-        )}
+        <View style={[styles.fill, hasFlagged ? styles.fillAlert : styles.fillOk]} />
       </View>
       <View style={[styles.countsWrap, compact && styles.countsWrapCompact]}>
         <CountTap
           count={flagged}
           tone="expired"
           compact={compact}
-          onPress={() => onCompliancePress?.(buildRcListBlacklistNavParams())}
+          onPress={onPress}
         />
-        <Text style={[styles.countSep, compact && styles.countSepCompact]} maxFontSizeMultiplier={MAX_FONT_SCALE}>/</Text>
-        <Text
-          style={[
-            compact ? styles.countTextCompact : styles.countText,
-            styles.countExpiring,
-          ]}
-          maxFontSizeMultiplier={MAX_FONT_SCALE}
-        >
-          0
-        </Text>
-        <Text style={[styles.countSep, compact && styles.countSepCompact]} maxFontSizeMultiplier={MAX_FONT_SCALE}>/</Text>
-        <Text
-          style={[
-            compact ? styles.countTextCompact : styles.countText,
-            styles.countValid,
-          ]}
-          maxFontSizeMultiplier={MAX_FONT_SCALE}
-        >
-          {clearCount}
-        </Text>
       </View>
     </View>
   );
@@ -221,6 +193,7 @@ function ComplianceCard({
   totalVehicles: totalVehiclesProp,
   onViewAll,
   onCompliancePress,
+  onEnoticePress,
 }: ComplianceCardProps) {
   const screenWidth = useColumnWidth();
   // Phones under ~400px need stacked header + flexible bars so labels/counts don't clip.
@@ -228,6 +201,8 @@ function ComplianceCard({
   const total = compliance?.totalAlerts ?? 0;
   // Blacklist count is API-only (yap/VAHAN) — never derived or defaulted to 1 on the client.
   const blacklistCount = Math.max(0, Number(compliance?.blacklistCount ?? 0) || 0);
+  // E-notice is a Fastag yap_status count from the dashboard summary, not a VAHAN doc expiry.
+  const eNoticeCount = Math.max(0, Number(compliance?.eNoticeCount ?? 0) || 0);
   // Prefer fleet.total (web parity); fall back to compliance.totalVehicles from the same summary.
   const fleetSize = Math.max(
     0,
@@ -285,12 +260,18 @@ function ComplianceCard({
             onCompliancePress={onCompliancePress}
           />
         ))}
-        {/* After NP — same bar + count columns as web BlacklistBar; counts from API. */}
-        <BlacklistBar
-          blacklistCount={blacklistCount}
-          totalVehicles={fleetSize}
+        {/* After NP — flag counts only, matching web BlacklistBar / EnoticeBar. */}
+        <FlagCountBar
+          label="Black list"
+          count={blacklistCount}
           compact={isNarrow}
-          onCompliancePress={onCompliancePress}
+          onPress={() => onCompliancePress?.(buildRcListBlacklistNavParams())}
+        />
+        <FlagCountBar
+          label="E-notice"
+          count={eNoticeCount}
+          compact={isNarrow}
+          onPress={() => onEnoticePress?.()}
         />
       </View>
 
@@ -366,6 +347,7 @@ const styles = StyleSheet.create({
   },
   fill: { height: '100%' },
   fillOk: { width: '100%', backgroundColor: Colors.success, borderRadius: 3 },
+  fillAlert: { width: '100%', backgroundColor: Colors.danger, borderRadius: 3 },
   countsWrap: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -12,6 +12,7 @@
 //    (guarded again at the screen level via canAccessRecharge).
 //  • Challan Payment History is NOT in the VGA menu.
 //  • Products / Enquiries are NOT in the VGA menu.
+//  • Tag Fitment is NOT in the VGA menu (same as web SideNav).
 //
 // Items that are already first-class bottom tabs (Dashboard, Vehicles, Toll,
 // Claims) are not repeated here — this drives the secondary "More" surface.
@@ -91,6 +92,8 @@ const SECTIONS: MenuSection[] = [
       // Recharge — ADMIN, CUSTOMER, CUSTOMER_GROUP_ADMIN (guarded again at the screen).
       { key: 'recharge',     icon: '🔄', label: 'Recharge',      target: { screen: 'Recharge' }, roles: ['ADMIN', 'CUSTOMER', 'CUSTOMER_GROUP_ADMIN'] },
       { key: 'tagInventory', icon: '🏷', label: 'Tag Inventory', target: { screen: 'TagInventory' }, roles: ALL_ROLES },
+      // Tag Fitment — web Fastag menu for ADMIN/EMPLOYEE/AGENT/CUSTOMER/CGA when privilege 302 is granted.
+      { key: 'tagFitment',   icon: '📄', label: 'Tag Fitment',   target: { screen: 'TagFitment' }, roles: ['ADMIN', 'EMPLOYEE', 'AGENT', 'CUSTOMER', 'CUSTOMER_GROUP_ADMIN'] },
       // Reports live with wallet/tag tools so operators find FASTag analytics in one place.
       { key: 'reports',      icon: '📊', label: 'Fastag Reports', target: { screen: 'Reports' }, roles: ALL_ROLES },
     ],

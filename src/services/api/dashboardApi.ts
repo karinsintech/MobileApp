@@ -37,6 +37,7 @@ export const dashboardApi = {
     ),
 
   submitServiceEnquiry: (body: {
+    serviceNames: string[];
     serviceName: string;
     mobileNumber: string;
     fleetSize?: number;

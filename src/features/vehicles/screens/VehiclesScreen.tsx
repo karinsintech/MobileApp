@@ -4,12 +4,13 @@
  * as web VehicleHeader + VehicleContainer (no client-side rematch).
  */
 
-import React, { useState, useCallback, useEffect, useMemo } from 'react';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   View, Text, FlatList, StyleSheet, Platform, TouchableOpacity,
   RefreshControl, ScrollView, Switch, Alert, ActivityIndicator,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
+import type { VehiclesStackParamList } from '../../../navigation/types';
 import { vehicleApi } from '../../../services/api/vehicleApi';
 import { reportApi } from '../../../services/api/reportApi';
 import { apiClient, getApiErrorMessage } from '../../../services/api/client';
@@ -28,6 +29,7 @@ import { requiresAdminContextPicker } from '../../../types/auth';
 import {
   VEHICLE_CARD_ACCENT,
   VEHICLE_STATUS_CARDS,
+  findVehicleStatusCardByStatuses,
   type VehicleStatusCard,
 } from '../constants/vehicleStatusCards';
 import { isVehicleStatusOn, resolveVehicleStatusDisplay } from '../utils/vehicleStatusUtils';
@@ -116,11 +118,14 @@ function uniqueCustomers(rows: CustomerFilterOption[]): CustomerFilterOption[] {
 
 export default function VehiclesScreen() {
   const nav = useNavigation<any>();
+  const route = useRoute<RouteProp<VehiclesStackParamList, 'VehicleList'>>();
   const { user, dashboardContext } = useAppSelector(selectAuthState);
   // CGA / admin switch updates session scope — list must refetch even when filters are unchanged.
   const customerScopeId = dashboardContext?.customerId ?? user?.defaultCustomerId ?? null;
 
-  const [activeCard, setActiveCard] = useState<string | null>('total');
+  const [activeCard, setActiveCard] = useState<string | null>(
+    () => findVehicleStatusCardByStatuses(route.params?.vehicleStatuses)?.key ?? 'total',
+  );
   const [draftFilters, setDraftFilters] = useState<VehicleFilters>(EMPTY_VEHICLE_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState<VehicleFilters>(EMPTY_VEHICLE_FILTERS);
   const [agentId, setAgentId] = useState('');
@@ -138,6 +143,8 @@ export default function VehiclesScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefresh] = useState(false);
   const [togglingVehicleNo, setTogglingVehicleNo] = useState<string | null>(null);
+  const cardsScrollRef = useRef<ScrollView>(null);
+  const cardOffsetX = useRef<Record<string, number>>({});
 
   const filtersActive = useMemo(
     () => hasActiveVehicleFilters(appliedFilters, appliedAgentId),
@@ -151,6 +158,23 @@ export default function VehiclesScreen() {
       : null),
     [activeCard],
   );
+
+  // Dashboard e-notice drilldown lands with vehicleStatuses=E_NOTICE (web URL parity).
+  useEffect(() => {
+    const drilldownCard = findVehicleStatusCardByStatuses(route.params?.vehicleStatuses);
+    if (!drilldownCard) return;
+    setActiveCard(drilldownCard.key);
+    // Clear so a later tab visit does not re-apply the dashboard filter.
+    nav.setParams({ vehicleStatuses: undefined });
+  }, [nav, route.params?.vehicleStatuses]);
+
+  // Keep the selected card in view — E-notice sits after Black List and is easy to miss on phones.
+  useEffect(() => {
+    if (!activeCard) return;
+    const offsetX = cardOffsetX.current[activeCard];
+    if (offsetX == null) return;
+    cardsScrollRef.current?.scrollTo({ x: Math.max(0, offsetX - 12), animated: true });
+  }, [activeCard]);
 
   useEffect(() => {
     if (!requiresAdminContextPicker(user?.roleKey)) return;
@@ -415,6 +439,7 @@ export default function VehiclesScreen() {
   const listHeader = (
     <View style={styles.header}>
       <ScrollView
+        ref={cardsScrollRef}
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.statsRow}
@@ -429,6 +454,17 @@ export default function VehiclesScreen() {
               style={styles.statTile}
               activeOpacity={0.85}
               onPress={() => handleCardPress(card)}
+              onLayout={(event) => {
+                const offsetX = event.nativeEvent.layout.x;
+                cardOffsetX.current[card.key] = offsetX;
+                // Drilldown can select E-notice before this card has laid out.
+                if (card.key === activeCard) {
+                  cardsScrollRef.current?.scrollTo({
+                    x: Math.max(0, offsetX - 12),
+                    animated: true,
+                  });
+                }
+              }}
             >
               <GlassCard
                 style={[styles.statChip, isActive && styles.statChipActive]}

@@ -38,6 +38,8 @@ export const PrivilegeIds = {
   COMMISSION_REPORT_VIEW_INVOICE: '256',
   COMMISSION_REPORT_DELETE_INVOICE: '258',
   PRODUCT_MENU: '259',
+  /** Web Tag Fitment certificate menu — useHasAccess TAG_FITMENT.MENU */
+  TAG_FITMENT_MENU: '302',
 } as const;
 
 export type PrivilegeId = (typeof PrivilegeIds)[keyof typeof PrivilegeIds];

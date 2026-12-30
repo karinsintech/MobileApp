@@ -29,6 +29,7 @@ import DashboardScreen from '../features/dashboard/screens/DashboardScreen';
 import TollTransactionsScreen from '../features/toll/screens/TollTransactionsScreen';
 import TollDetailScreen from '../features/toll/screens/TollDetailScreen';
 import TagInventoryScreen from '../features/toll/screens/TagInventoryScreen';
+import TagFitmentScreen from '../features/toll/screens/TagFitmentScreen';
 import TagDetailScreen from '../features/toll/screens/TagDetailScreen';
 import ClaimsScreen from '../features/claims/screens/ClaimsScreen';
 import ClaimDetailScreen from '../features/claims/screens/ClaimDetailScreen';
@@ -111,6 +112,10 @@ const GuardedPaymentHistoryScreen = createPrivilegeScreen(
 const GuardedTagInventoryScreen = createPrivilegeScreen(
   TagInventoryScreen,
   SCREEN_PRIVILEGES.TagInventory,
+);
+const GuardedTagFitmentScreen = createPrivilegeScreen(
+  TagFitmentScreen,
+  SCREEN_PRIVILEGES.TagFitment,
 );
 const GuardedReportsScreen = createPrivilegeScreen(
   ReportsScreen,
@@ -227,6 +232,7 @@ function MoreNavigator() {
         <MoreStack.Screen name="Recharge"      component={RechargeScreen} />
         <MoreStack.Screen name="RechargeStatus" component={RechargeStatusScreen} />
         <MoreStack.Screen name="TagInventory"  component={GuardedTagInventoryScreen} />
+        <MoreStack.Screen name="TagFitment"    component={GuardedTagFitmentScreen} />
         <MoreStack.Screen name="TagDetail"     component={TagDetailScreen} />
         <MoreStack.Screen name="Profile"       component={ProfileScreen} />
         <MoreStack.Screen name="ChangePassword" component={ChangePasswordScreen} />

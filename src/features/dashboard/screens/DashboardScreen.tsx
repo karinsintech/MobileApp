@@ -191,6 +191,14 @@ export default function DashboardScreen() {
     (params: RcListNavParams) => nav.navigate('More', { screen: 'RCList', params }),
     [nav],
   );
+  // E-notice is a Fastag vehicle status, so drill into Vehicles — not the VAHAN RC list.
+  const handleNavigateVehicleEnotice = useCallback(
+    () => nav.navigate('Vehicles', {
+      screen: 'VehicleList',
+      params: { vehicleStatuses: 'E_NOTICE' },
+    }),
+    [nav],
+  );
   const handleOpenVehicle360 = useCallback(
     (record: VehicleSearchRecord) => setVehicle360Record(record),
     [],
@@ -416,6 +424,7 @@ export default function DashboardScreen() {
           totalVehicles={data?.fleet?.total ?? 0}
           onViewAll={handleNavigateRCList}
           onCompliancePress={handleNavigateRCListFiltered}
+          onEnoticePress={handleNavigateVehicleEnotice}
         />
 
         {/* e-Challans — mirrors web ChallanSection (top vehicles + recent) */}
@@ -509,6 +518,7 @@ export default function DashboardScreen() {
           totalVehicles={data?.fleet?.total ?? 0}
           onViewAll={handleNavigateRCList}
           onCompliancePress={handleNavigateRCListFiltered}
+          onEnoticePress={handleNavigateVehicleEnotice}
         />
 
         {/* e-Challans — mirrors web ChallanSection (top vehicles + recent) */}

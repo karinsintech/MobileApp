@@ -49,7 +49,10 @@ export type ClaimsStackParamList = {
 
 // ── Vehicles Stack ────────────────────────────────────────────────────────
 export type VehiclesStackParamList = {
-  VehicleList:       undefined;
+  VehicleList: {
+    /** Dashboard / web parity — comma-separated yapStatus, e.g. E_NOTICE. */
+    vehicleStatuses?: string;
+  } | undefined;
   VehicleDetail:     { vehicleNo: string; vehicle?: VehicleDetailPayload };
   VehicleGroupList:  undefined;
   VehicleGroupDetail:{ groupId: number };
@@ -113,6 +116,7 @@ export type MoreStackParamList = {
   LowBalanceThreshold: undefined;
   Notifications:     { title?: string } | undefined;
   TagInventory:      undefined;
+  TagFitment:        undefined;
   TagDetail:         { tagId: string; tag?: TagDetailPayload };
   RCList:            RCListParams;
   // Pass the full VAHAN row so the detail view renders instantly without a

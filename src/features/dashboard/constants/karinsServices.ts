@@ -20,11 +20,12 @@ export interface KarinsService {
   enquiryOption?: string;
 }
 
+// Keep these labels in sync with the web dashboard; the backend maps them to product titles.
 export const SERVICE_REQUEST_OPTIONS = [
   'Fuel Card / Savings',
   'Fleet Insurance',
   'ADAS / DMS Safety',
-  'Governance Reports',
+  'GPS Toll Validation',
 ];
 
 export const KARINS_SERVICES: KarinsService[] = [

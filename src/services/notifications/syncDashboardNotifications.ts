@@ -49,13 +49,19 @@ function reconcileDerivedFleetTray(
   });
 }
 
-const COMPLIANCE_DOC_KEYS: (keyof Omit<ComplianceSummary, 'totalAlerts' | 'totalVehicles' | 'blacklistCount'>)[] = [
+const COMPLIANCE_DOC_KEYS: (keyof Omit<
+  ComplianceSummary,
+  'totalAlerts' | 'totalVehicles' | 'blacklistCount' | 'eNoticeCount'
+>)[] = [
   'fitness', 'insurance', 'pucc', 'permit', 'tax', 'np',
 ];
 
 /** Same six docs / labels as the dashboard Vahan Compliance card. */
 const COMPLIANCE_DOC_ROWS: {
-  key: keyof Omit<ComplianceSummary, 'totalAlerts' | 'totalVehicles' | 'blacklistCount'>;
+  key: keyof Omit<
+    ComplianceSummary,
+    'totalAlerts' | 'totalVehicles' | 'blacklistCount' | 'eNoticeCount'
+  >;
   label: string;
 }[] = [
   { key: 'fitness', label: 'Fitness' },
